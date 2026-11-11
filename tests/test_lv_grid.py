@@ -1,4 +1,4 @@
-"""42-trial l/v grid (3 sessions per animal, 18/12/12): plan, delays, metadata, QC.
+"""l/v grid (4 sessions per animal, 18/12/12/18; S4 all l/v 120): plan, delays, metadata, QC.
 
 Seam: LoomingParadigm public API (generate_trials / prepare_trial / session_metadata),
 GenericWorker session_config event, qc_session.check_session.
@@ -239,8 +239,9 @@ S1_S3_DIGEST = {
     "cricket_007": "ede14123abf440bb", "cricket_012": "fc6627e6f645d15e",
     "cricket_100": "a00ddd1e6b1ce90f",
 }
-S4_CELLS = {(c, side) for c in ("F1", "F2", "FV", "C1", "C2", "L120_308", "L120_225", "L120_119", "W120")
-            for side in ("left", "right")}
+S4_CELLS = Counter({(c, side): k for c, k in {"F1": 2, "F2": 2, "C1": 1, "L120_308": 1, "L120_225": 1,
+                                             "L120_119": 1, "W120": 1}.items()
+                    for side in ("left", "right")})
 
 
 def test_s1_to_s3_are_unchanged_since_the_three_session_plan() -> None:
@@ -254,16 +255,17 @@ def test_s1_to_s3_are_unchanged_since_the_three_session_plan() -> None:
 def test_session_4_composition_order_and_wind() -> None:
     for subject in ANIMALS:
         s4 = _animal(subject, 4)[3]
-        assert len(s4) == 18 and {(t["condition"], t["screen_side"]) for t in s4} == S4_CELLS
+        assert len(s4) == 18 and Counter((t["condition"], t["screen_side"]) for t in s4) == S4_CELLS
         assert Counter(t["screen_side"] for t in s4) == {"left": 9, "right": 9}
         assert _max_run([t["screen_side"] for t in s4]) <= 2
+        assert _max_run([t["condition"] for t in s4]) == 1  # no condition back-to-back
         assert all(t["lv_ratio_ms"] == 120 for t in s4)
         for t in s4:
             assert {"freeze_ttc_ms", "contra"} <= set(t)
             flip = {"left": "right", "right": "left"}[t["screen_side"]]
             assert t["wind_dir"] == ("none" if t["type"] == "baseline_visual" else flip if t["contra"] else t["screen_side"])
-            assert t["contra"] == t["condition"].startswith("C")
-            assert t["freeze_ttc_ms"] == (-308 if t["condition"] in ("F1", "F2", "FV") else None)
+            assert t["contra"] == (t["condition"] == "C1")
+            assert t["freeze_ttc_ms"] == (-308 if t["condition"] in ("F1", "F2") else None)
     assert _animal("cricket_001", 4)[3] != _animal("cricket_002", 4)[3]
 
 
@@ -275,7 +277,7 @@ def test_session_4_delays_follow_the_spec() -> None:
         cmd = para.prepare_trial(t)
         if t["type"] != "baseline_visual":
             seen.setdefault(t["condition"], set()).add(_delay(cmd))
-    assert seen == {"F1": {6647}, "F2": {6757}, "C1": {6567}, "C2": {6614}, "L120_308": {6567},
+    assert seen == {"F1": {6647}, "F2": {6757}, "C1": {6567}, "L120_308": {6567},
                     "L120_225": {6650}, "L120_119": {6756}, "W120": {6875}}
 
 

@@ -3,7 +3,7 @@ import math
 import random
 import re
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -321,7 +321,7 @@ _LV_EXTRA = ("F1", "F2", "FV", "C1", "C2")
 
 # l/v 网格（每只动物 4 个 session，18/12/12/18）：
 # S1-S3（42 试次）：16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
-# S4（18 试次，全在 l/v 120）：冻结 loom / 异侧风 + 配对同侧 looming + W120，各左右各 1 次。
+# S4（18 试次，全在 l/v 120）：冻结 loom（F1/F2 每侧 2 次）/ 异侧风 / 配对同侧 looming / W120，其余每侧 1 次。
 LV_GRID_PATTERN = "LV Grid (4 sessions, per animal)"
 LV_GRID_SOAS_MS = {
     60: (-308, -261, -225, -180, -144, -119),
@@ -337,10 +337,10 @@ LV_GRID_CONDITIONS = {
     **{f"V{lv}": {"type": "baseline_visual", "lv_ratio_ms": lv, "target_ttc_ms": None}
        for lv in LV_GRID_SOAS_MS},
 }
-# S4 另有的条件（冻结 / 异侧风）取自补充实验表；与 S1-S3 的条件表分开，以免改变 S1-S3 的计划。
-LV_GRID_S4_CONDITIONS = ("F1", "F2", "FV", "C1", "C2", "L120_308", "L120_225", "L120_119", "W120")
+# S4 每条件左右各几次（冻结 / 异侧风取自补充实验表）；与 S1-S3 的条件表分开，以免改变 S1-S3 的计划。
+LV_GRID_S4_REPEATS = {"F1": 2, "F2": 2, "C1": 1, "L120_308": 1, "L120_225": 1, "L120_119": 1, "W120": 1}
 LV_GRID_ALL_CONDITIONS = {**LV_GRID_CONDITIONS,
-                          **{c: LV_SUPPLEMENT_CONDITIONS[c] for c in ("F1", "F2", "FV", "C1", "C2")}}
+                          **{c: LV_SUPPLEMENT_CONDITIONS[c] for c in ("F1", "F2", "C1")}}
 
 
 class LoomingParadigm(BaseParadigm):
@@ -645,18 +645,20 @@ class LoomingParadigm(BaseParadigm):
         return trials
 
     @staticmethod
-    def _constrained_order(items: list, keys: list, rng: random.Random, max_run: int = 2) -> list:
+    def _constrained_order(items: list, keys: list, rng: random.Random,
+                           max_run: Union[int, List[int]] = 2) -> list:
         """Random order where no key repeats more than max_run times in a row.
 
-        Greedy random build with restart; rejection-shuffling is ~1e-4 accept
-        for the 21-condition block.
+        max_run is one value for all keys, or one per key. Greedy random build
+        with restart; rejection-shuffling is ~1e-4 accept for the 21-condition block.
         """
+        runs = [max_run] * len(keys) if isinstance(max_run, int) else list(max_run)
         for _ in range(1000):
             pool, seq = list(items), []
             while pool:
                 ok = [x for x in pool if not any(
-                    len(seq) >= max_run and all(k(y) == k(x) for y in seq[-max_run:])
-                    for k in keys)]
+                    len(seq) >= r and all(k(y) == k(x) for y in seq[-r:])
+                    for k, r in zip(keys, runs))]
                 if not ok:
                     break
                 x = rng.choice(ok)
@@ -989,10 +991,11 @@ class LoomingGridParadigm(LoomingParadigm):
 
     @classmethod
     def _lv_grid_s4(cls, plan_seed: int) -> list:
-        """S4: every condition once per side (9 left / 9 right), no side more than twice in a row."""
+        """S4: 9 left / 9 right, no side more than twice in a row, no condition back-to-back."""
         rng = random.Random(f"{plan_seed}/s4")
-        items = [(c, side) for c in LV_GRID_S4_CONDITIONS for side in ("left", "right")]
-        return cls._constrained_order(items, [lambda x: x[1]], rng)
+        items = [(c, side) for c, k in LV_GRID_S4_REPEATS.items()
+                 for side in ("left", "right") for _ in range(k)]
+        return cls._constrained_order(items, [lambda x: x[1], lambda x: x[0]], rng, [2, 1])
 
 
 # ---------------------------------------------------------------------------
