@@ -19,8 +19,10 @@ import numpy as np
 import pandas as pd
 
 from src.models.paradigm import (
+    LV_GRID_ALL_CONDITIONS,
     LV_GRID_CONDITIONS,
     LV_GRID_PATTERN,
+    LV_GRID_S4_CONDITIONS,
     LV_GRID_SESSION_SIZES,
     LoomingParadigm,
 )
@@ -74,8 +76,10 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
     info["trials"] = n
     conds = starts.details.fillna("").str.extract(r'"condition": "([A-Za-z0-9_]+)"')[0]
     expected_n = EXPECTED_TRIALS
-    if conds.notna().any() and set(conds.dropna()) <= set(LV_GRID_CONDITIONS):
-        # 42-trial l/v grid: the session's size depends on its number (18/12/12)
+    seen = set(conds.dropna())
+    # grid cells are named L{lv}_{soa}; the supplement cohort (F/C/W120) shares S4's other names
+    if seen and seen <= set(LV_GRID_ALL_CONDITIONS) and any(c.startswith("L") for c in seen):
+        # l/v grid: the session's size depends on its number (18/12/12/18)
         info["pattern"] = LV_GRID_PATTERN
         sess_no = int(starts.session_num.iloc[0]) if "session_num" in starts else 0
         info["session_no"] = sess_no
@@ -83,14 +87,15 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
         info["cells"] = sorted(zip(conds, sides))
         if 1 <= sess_no <= len(LV_GRID_SESSION_SIZES):
             expected_n = LV_GRID_SESSION_SIZES[sess_no - 1]
-            kinds = Counter(LV_GRID_CONDITIONS[c]["type"] for c in conds)
-            want = ({"baseline_wind": 6, "looming_wind": 12} if sess_no == 1
-                    else {"baseline_visual": 2, "looming_wind": 10})
+            kinds = Counter(LV_GRID_ALL_CONDITIONS[c]["type"] for c in conds)
+            want = {1: {"baseline_wind": 6, "looming_wind": 12},
+                    4: {"baseline_wind": 2, "baseline_visual": 2, "looming_wind": 14}}.get(
+                sess_no, {"baseline_visual": 2, "looming_wind": 10})
             if n == expected_n and kinds != want:
                 fails.append(f"grid session {sess_no} composition {dict(kinds)} (expected {want})")
-            dup = sorted(c for c, k in Counter(conds).items() if k > 1)
+            dup = sorted(c for c, k in Counter(info["cells"]).items() if k > 1)
             if dup:
-                fails.append(f"grid conditions repeated within session {sess_no}: {dup}")
+                fails.append(f"grid (condition, side) repeated within session {sess_no}: {dup}")
         else:
             fails.append(f"grid session number {sess_no} not in 1-{len(LV_GRID_SESSION_SIZES)}")
             expected_n = n
@@ -336,6 +341,10 @@ def _check_grid_animal(infos: list[dict]) -> bool:
     if got != want:
         problems.append(f"grid sessions found {got}, an animal needs {want}")
     elif sum(i["trials"] for i in infos) == sum(LV_GRID_SESSION_SIZES):
+        s4 = Counter(c for i in infos if i["session_no"] == 4 for c in i["cells"])
+        if s4 != {(c, side): 1 for c in LV_GRID_S4_CONDITIONS for side in ("left", "right")}:
+            problems.append("grid session 4 is not each condition once per side")
+        infos = [i for i in infos if i["session_no"] != 4]
         cells = Counter(c for i in infos for c in i["cells"] if c[0].startswith("L"))
         v120 = Counter(c for i in infos for c in i["cells"] if c[0] == "V120")
         expect = {(c, side): 1 for c, v in LV_GRID_CONDITIONS.items()

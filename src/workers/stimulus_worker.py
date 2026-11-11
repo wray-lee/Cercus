@@ -307,6 +307,7 @@ class GenericWorker:
             "session_config", clock.getTime(),
             seed=self.config.get("Random Seed"),
             firmware=FIRMWARE_VERSION,
+            first_global_trial_id=logger.global_trial_id + 1,
             **self.paradigm.session_metadata(),
         )
 

@@ -319,15 +319,16 @@ _LV_CORE = (*(f"A{i}" for i in range(1, 7)), *(f"B{i}" for i in range(1, 7)),
 _LV_EXTRA = ("F1", "F2", "FV", "C1", "C2")
 
 
-# 42 试次 l/v 网格（每只动物 3 个 session，18/12/12）：
-# 16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
-LV_GRID_PATTERN = "LV Grid 42 (3 sessions, per animal)"
+# l/v 网格（每只动物 4 个 session，18/12/12/18）：
+# S1-S3（42 试次）：16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
+# S4（18 试次，全在 l/v 120）：冻结 loom / 异侧风 + 配对同侧 looming + W120，各左右各 1 次。
+LV_GRID_PATTERN = "LV Grid (4 sessions, per animal)"
 LV_GRID_SOAS_MS = {
     60: (-308, -261, -225, -180, -144, -119),
     120: (-373, -308, -261, -225, -119),
     180: (-600, -520, -480, -430, -287),
 }
-LV_GRID_SESSION_SIZES = (18, 12, 12)
+LV_GRID_SESSION_SIZES = (18, 12, 12, 18)
 LV_GRID_CONDITIONS = {
     **{f"L{lv}_{-soa}": {"type": "looming_wind", "lv_ratio_ms": lv, "target_ttc_ms": soa}
        for lv, soas in LV_GRID_SOAS_MS.items() for soa in soas},
@@ -336,6 +337,10 @@ LV_GRID_CONDITIONS = {
     **{f"V{lv}": {"type": "baseline_visual", "lv_ratio_ms": lv, "target_ttc_ms": None}
        for lv in LV_GRID_SOAS_MS},
 }
+# S4 另有的条件（冻结 / 异侧风）取自补充实验表；与 S1-S3 的条件表分开，以免改变 S1-S3 的计划。
+LV_GRID_S4_CONDITIONS = ("F1", "F2", "FV", "C1", "C2", "L120_308", "L120_225", "L120_119", "W120")
+LV_GRID_ALL_CONDITIONS = {**LV_GRID_CONDITIONS,
+                          **{c: LV_SUPPLEMENT_CONDITIONS[c] for c in ("F1", "F2", "FV", "C1", "C2")}}
 
 
 class LoomingParadigm(BaseParadigm):
@@ -406,14 +411,11 @@ class LoomingParadigm(BaseParadigm):
         "LV Supplement: Freeze + Contra Cohort (12 trials)": {
             "type": "lv_mixed", "conditions": _LV_EXTRA + ("W120",), "sessions": 1,
         },
-        LV_GRID_PATTERN: {"type": "lv_grid", "sessions": len(LV_GRID_SESSION_SIZES)},
     }
 
     def __init__(self, debug_mode: bool = False, config: Optional[dict] = None) -> None:
         self.config = config or {}
         self._mixed_calls = 0
-        self._grid_plans: Dict[str, tuple] = {}
-        self._session_meta: Dict[str, Any] = {}
         self.viewing_distance_cm = float(self.config.get("Viewing Distance (cm)", 30.0))
         self.screen_width_cm = float(self.config.get("Screen Width (cm)", 53.0))
 
@@ -568,8 +570,6 @@ class LoomingParadigm(BaseParadigm):
 
         if p["type"] == "lv_mixed":
             return self._generate_mixed_trials(p)
-        if p["type"] == "lv_grid":
-            return self._generate_grid_trials(p)
 
         reps = max(1, int(self.config.get("Number of Repetitions", 9)))
         directions = ["left"] * reps + ["right"] * reps
@@ -643,107 +643,6 @@ class LoomingParadigm(BaseParadigm):
                 d["freeze_ttc_ms"] = c["freeze_ttc_ms"]
             trials.append(d)
         return trials
-
-    def session_metadata(self) -> Dict[str, Any]:
-        return dict(self._session_meta)
-
-    def _generate_grid_trials(self, p: dict) -> List[Dict[str, Any]]:
-        """One session of the 42-trial l/v grid; the plan is fixed per animal.
-
-        The 3-session plan is a pure function of Subject ID (see ``_lv_grid_plan``),
-        so a later launch with Session Number = k returns the same session k.
-        """
-        n = p["sessions"]
-        start = int(self.config.get("Session Number", 1)) - 1
-        total = self.config.get("Total Sessions")
-        if total is not None and (int(total) == -1 or start + int(total) > n):
-            raise ValueError(
-                f"{LV_GRID_PATTERN} has {n} sessions: Session Number={start + 1} with "
-                f"Total Sessions={total} would run outside sessions 1-{n} "
-                "(Manual mode, Total Sessions=-1, is not supported)")
-        s = start + self._mixed_calls
-        self._mixed_calls += 1
-        if not 0 <= s < n:
-            raise ValueError(f"{LV_GRID_PATTERN} has no session {s + 1} (valid: 1-{n})")
-
-        subject = str(self.config.get("Subject ID", ""))
-        if subject not in self._grid_plans:
-            self._grid_plans[subject] = self._lv_grid_plan(subject)
-        plan_seed, animal_idx, sessions = self._grid_plans[subject]
-        self._session_meta = {"pattern": LV_GRID_PATTERN, "plan_seed": plan_seed,
-                              "animal_index": animal_idx, "grid_session": s + 1}
-
-        trials = []
-        for cond, side in sessions[s]:
-            c = LV_GRID_CONDITIONS[cond]
-            trials.append({
-                "type": c["type"],
-                "target_ttc_ms": c["target_ttc_ms"],
-                "lv_ratio_ms": c["lv_ratio_ms"],
-                "condition": cond,
-                "screen_side": side,
-                "wind_dir": "none" if c["type"] == "baseline_visual" else side,
-            })
-        return trials
-
-    @classmethod
-    def _lv_grid_plan(cls, subject_id: str) -> tuple:
-        """(plan_seed, animal_index, [session items]) for one animal.
-
-        Constraints, all enforced or the plan raises (never silently truncated):
-        session sizes 18/12/12; the two trials of a looming cell (and of V120)
-        sit in different sessions, one per side; S1 = 6 pure-wind + 12 looming,
-        S2/S3 = 10 looming + 2 visual; no side or l/v arm more than twice in a
-        row; every session exactly side-balanced. V60 and V180 sit on opposite
-        sides, and V60's side alternates with the animal number (trailing 1-4
-        digits of Subject ID), so any 2 consecutive animals are balanced.
-        """
-        m = re.search(r"(?<!\d)(\d{1,4})$", subject_id)
-        if not m:
-            raise ValueError(
-                f"{LV_GRID_PATTERN} needs a stable Subject ID ending in the animal number "
-                f"of 1-4 digits (e.g. cricket_007) and the same ID for all 3 sessions; "
-                f"got {subject_id!r} (timestamp IDs from the New button do not qualify)")
-        idx = int(m.group(1))
-        plan_seed = int(hashlib.sha256(f"lv-grid-42/{subject_id}".encode()).hexdigest()[:8], 16)
-        rng = random.Random(plan_seed)
-        flip = {"left": "right", "right": "left"}
-        v60 = "left" if idx % 2 == 0 else "right"
-        v180 = flip[v60]
-        looming = [c for c, v in LV_GRID_CONDITIONS.items() if v["type"] == "looming_wind"]
-        wind = [(f"W{lv}", side) for lv in LV_GRID_SOAS_MS for side in ("left", "right")]
-
-        def lv_of(x: tuple) -> int:
-            return LV_GRID_CONDITIONS[x[0]]["lv_ratio_ms"]
-
-        def side_of(x: tuple) -> str:
-            return x[1]
-
-        def imbalance(items: list) -> int:
-            return abs(sum(1 if side == "left" else -1 for _, side in items))
-
-        for _ in range(5000):
-            cells = looming[:]
-            rng.shuffle(cells)
-            sess: List[list] = [list(wind), [], []]
-            for cell, (a, b) in zip(cells, [(0, 1)] * 6 + [(0, 2)] * 6 + [(1, 2)] * 4):
-                first = rng.choice(["left", "right"])
-                sess[a].append((cell, first))
-                sess[b].append((cell, flip[first]))
-            side_120 = rng.choice(["left", "right"])
-            small, big = ("V60", "V180") if rng.random() < 0.5 else ("V180", "V60")
-            vis_side = {"V60": v60, "V180": v180}
-            sess[1] += [("V120", side_120), (small, vis_side[small])]
-            sess[2] += [("V120", flip[side_120]), (big, vis_side[big])]
-            if any(imbalance(it) for it in sess):
-                continue
-            try:
-                ordered = [cls._constrained_order(it, [side_of, lv_of], rng) for it in sess]
-            except RuntimeError:
-                continue
-            assert [len(o) for o in ordered] == list(LV_GRID_SESSION_SIZES)
-            return plan_seed, idx, ordered
-        raise RuntimeError(f"No {LV_GRID_PATTERN} plan satisfies the constraints for {subject_id!r}")
 
     @staticmethod
     def _constrained_order(items: list, keys: list, rng: random.Random, max_run: int = 2) -> list:
@@ -948,6 +847,152 @@ class LoomingParadigm(BaseParadigm):
             },
         }
         return is_done, cmds, tel
+
+
+class LoomingGridParadigm(LoomingParadigm):
+    """Per-animal l/v grid (4 sessions, 18/12/12/18): same stimulus as Looming, own panel.
+
+    The plan is a pure function of Subject ID, so Number of Repetitions and
+    Random Seed do not exist here and Manual mode (unbounded sessions) is refused.
+    """
+
+    EXPERIMENT_PATTERNS = {
+        LV_GRID_PATTERN: {"type": "lv_grid", "sessions": len(LV_GRID_SESSION_SIZES)},
+    }
+
+    def __init__(self, debug_mode: bool = False, config: Optional[dict] = None) -> None:
+        super().__init__(debug_mode, config)
+        self._grid_plans: Dict[str, tuple] = {}
+        self._session_meta: Dict[str, Any] = {}
+
+    @classmethod
+    def get_parameter_schema(cls) -> Dict[str, Dict[str, Any]]:
+        schema = super().get_parameter_schema()
+        schema["Execution Mode"]["choices"] = ["Kinematic", "Auto"]
+        del schema["Number of Repetitions"], schema["Random Seed"]
+        schema["note"]["label"] = (
+            "4 sessions per animal (18/12/12/18). Set Total Sessions and use one Subject ID "
+            "ending in the animal number (e.g. cricket_007) for all of them.")
+        return schema
+
+    def generate_trials(self, pattern_key: str) -> List[Dict[str, Any]]:
+        self._apply_random_seed(self.config)  # only records the seed; the plan does not use it
+        return self._generate_grid_trials(self.EXPERIMENT_PATTERNS[pattern_key])
+
+    def session_metadata(self) -> Dict[str, Any]:
+        return dict(self._session_meta)
+
+    def _generate_grid_trials(self, p: dict) -> List[Dict[str, Any]]:
+        """One session of the 42-trial l/v grid; the plan is fixed per animal.
+
+        The 3-session plan is a pure function of Subject ID (see ``_lv_grid_plan``),
+        so a later launch with Session Number = k returns the same session k.
+        """
+        n = p["sessions"]
+        start = int(self.config.get("Session Number", 1)) - 1
+        total = self.config.get("Total Sessions")
+        if total is not None and (int(total) == -1 or start + int(total) > n):
+            raise ValueError(
+                f"{LV_GRID_PATTERN} has {n} sessions: Session Number={start + 1} with "
+                f"Total Sessions={total} would run outside sessions 1-{n} "
+                "(Manual mode, Total Sessions=-1, is not supported)")
+        s = start + self._mixed_calls
+        self._mixed_calls += 1
+        if not 0 <= s < n:
+            raise ValueError(f"{LV_GRID_PATTERN} has no session {s + 1} (valid: 1-{n})")
+
+        subject = str(self.config.get("Subject ID", ""))
+        if subject not in self._grid_plans:
+            self._grid_plans[subject] = self._lv_grid_plan(subject)
+        plan_seed, animal_idx, sessions = self._grid_plans[subject]
+        self._session_meta = {"pattern": LV_GRID_PATTERN, "plan_seed": plan_seed,
+                              "animal_index": animal_idx, "grid_session": s + 1}
+
+        trials = []
+        for cond, side in sessions[s]:
+            c = LV_GRID_ALL_CONDITIONS[cond]
+            d = {
+                "type": c["type"],
+                "target_ttc_ms": c["target_ttc_ms"],
+                "lv_ratio_ms": c["lv_ratio_ms"],
+                "condition": cond,
+                "screen_side": side,
+                "wind_dir": "none" if c["type"] == "baseline_visual" else side,
+            }
+            if s == 3:  # S4: explicit freeze / contra columns on every trial
+                d["freeze_ttc_ms"] = c.get("freeze_ttc_ms")
+                d["contra"] = bool(c.get("contra"))
+                if d["contra"]:
+                    d["wind_dir"] = "right" if side == "left" else "left"
+            trials.append(d)
+        return trials
+
+    @classmethod
+    def _lv_grid_plan(cls, subject_id: str) -> tuple:
+        """(plan_seed, animal_index, [session items]) for one animal.
+
+        Constraints, all enforced or the plan raises (never silently truncated):
+        session sizes 18/12/12; the two trials of a looming cell (and of V120)
+        sit in different sessions, one per side; S1 = 6 pure-wind + 12 looming,
+        S2/S3 = 10 looming + 2 visual; no side or l/v arm more than twice in a
+        row; every session exactly side-balanced. V60 and V180 sit on opposite
+        sides, and V60's side alternates with the animal number (trailing 1-4
+        digits of Subject ID), so any 2 consecutive animals are balanced.
+        """
+        m = re.search(r"(?<!\d)(\d{1,4})$", subject_id)
+        if not m:
+            raise ValueError(
+                f"{LV_GRID_PATTERN} needs a stable Subject ID ending in the animal number "
+                f"of 1-4 digits (e.g. cricket_007) and the same ID for all 3 sessions; "
+                f"got {subject_id!r} (timestamp IDs from the New button do not qualify)")
+        idx = int(m.group(1))
+        plan_seed = int(hashlib.sha256(f"lv-grid-42/{subject_id}".encode()).hexdigest()[:8], 16)
+        rng = random.Random(plan_seed)
+        flip = {"left": "right", "right": "left"}
+        v60 = "left" if idx % 2 == 0 else "right"
+        v180 = flip[v60]
+        looming = [c for c, v in LV_GRID_CONDITIONS.items() if v["type"] == "looming_wind"]
+        wind = [(f"W{lv}", side) for lv in LV_GRID_SOAS_MS for side in ("left", "right")]
+
+        def lv_of(x: tuple) -> int:
+            return LV_GRID_CONDITIONS[x[0]]["lv_ratio_ms"]
+
+        def side_of(x: tuple) -> str:
+            return x[1]
+
+        def imbalance(items: list) -> int:
+            return abs(sum(1 if side == "left" else -1 for _, side in items))
+
+        for _ in range(5000):
+            cells = looming[:]
+            rng.shuffle(cells)
+            sess: List[list] = [list(wind), [], []]
+            for cell, (a, b) in zip(cells, [(0, 1)] * 6 + [(0, 2)] * 6 + [(1, 2)] * 4):
+                first = rng.choice(["left", "right"])
+                sess[a].append((cell, first))
+                sess[b].append((cell, flip[first]))
+            side_120 = rng.choice(["left", "right"])
+            small, big = ("V60", "V180") if rng.random() < 0.5 else ("V180", "V60")
+            vis_side = {"V60": v60, "V180": v180}
+            sess[1] += [("V120", side_120), (small, vis_side[small])]
+            sess[2] += [("V120", flip[side_120]), (big, vis_side[big])]
+            if any(imbalance(it) for it in sess):
+                continue
+            try:
+                ordered = [cls._constrained_order(it, [side_of, lv_of], rng) for it in sess]
+            except RuntimeError:
+                continue
+            assert [len(o) for o in ordered] == list(LV_GRID_SESSION_SIZES[:3])
+            # S4 draws from its own stream, so S1-S3 are identical to the 3-session plan
+            return plan_seed, idx, ordered + [cls._lv_grid_s4(plan_seed)]
+        raise RuntimeError(f"No {LV_GRID_PATTERN} plan satisfies the constraints for {subject_id!r}")
+
+    @classmethod
+    def _lv_grid_s4(cls, plan_seed: int) -> list:
+        """S4: every condition once per side (9 left / 9 right), no side more than twice in a row."""
+        rng = random.Random(f"{plan_seed}/s4")
+        items = [(c, side) for c in LV_GRID_S4_CONDITIONS for side in ("left", "right")]
+        return cls._constrained_order(items, [lambda x: x[1]], rng)
 
 
 # ---------------------------------------------------------------------------
@@ -2806,6 +2851,7 @@ class WindParadigm(BaseParadigm):
 
 PARADIGM_REGISTRY: Dict[str, type] = {
     "Looming": LoomingParadigm,
+    "LoomingGrid": LoomingGridParadigm,
     "ClassicLooming": ClassicLoomingParadigm,
     "OpticFlow": OpticFlowParadigm,
     "MovementTrace": MovementTraceParadigm,
