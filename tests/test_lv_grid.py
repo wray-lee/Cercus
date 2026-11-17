@@ -1,4 +1,4 @@
-"""l/v grid (4 sessions per animal, 18/12/12/18; S4 all l/v 120): plan, delays, metadata, QC.
+"""l/v grid (4 sessions per animal, 18/12/12/18; S4 all l/v 120, 6 conditions x 3): plan, delays, metadata, QC.
 
 Seam: LoomingParadigm public API (generate_trials / prepare_trial / session_metadata),
 GenericWorker session_config event, qc_session.check_session.
@@ -165,6 +165,19 @@ def test_trial_start_fields_and_session_config_event() -> None:
     assert {e["dir"] for e in queued} == {"L", "R"}
 
 
+def test_kinematic_gate_is_logged() -> None:
+    logger, items = _run(LV_GRID_PATTERN, **{"Paradigm Class": "LoomingGrid", "Subject ID": "cricket_003",
+                                             "Total Sessions": 1, "Execution Mode": "Kinematic",
+                                             "Trigger Duration (ms)": 0.0})
+    assert not [i for i in items if i.get("action") == "worker_error"], items
+    names = [c.args[0] for c in logger.log_event.call_args_list]
+    cfg = next(c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "session_config")
+    assert cfg["execution_mode"] == "Kinematic" and cfg["trigger"]["speed"] == 0.0
+    assert cfg["quiet_speed_threshold"] == 15.0 and cfg["noise_gate_s"] == 0.030
+    assert names.count("kinematic_wait") == names.count("trial_start") == 18
+    assert all(names[i - 1] == "trial_start" for i, n in enumerate(names) if n == "kinematic_wait")
+
+
 def test_qc_expected_size_follows_grid_session_number(tmp_path: Path) -> None:
     s1, s2, _ = _animal("cricket_001")
     for sess, trials, ok in ((1, s1, True), (2, s2, True), (2, s1, False), (4, s2, False), (4, _animal("cricket_001", 4)[3], True)):
@@ -239,9 +252,7 @@ S1_S3_DIGEST = {
     "cricket_007": "ede14123abf440bb", "cricket_012": "fc6627e6f645d15e",
     "cricket_100": "a00ddd1e6b1ce90f",
 }
-S4_CELLS = Counter({(c, side): k for c, k in {"F1": 2, "F2": 2, "C1": 1, "L120_308": 1, "L120_225": 1,
-                                             "L120_119": 1, "W120": 1}.items()
-                    for side in ("left", "right")})
+S4_CONDS = ("F1", "F2", "C1", "L120_308", "L120_225", "L120_119")
 
 
 def test_s1_to_s3_are_unchanged_since_the_three_session_plan() -> None:
@@ -255,8 +266,11 @@ def test_s1_to_s3_are_unchanged_since_the_three_session_plan() -> None:
 def test_session_4_composition_order_and_wind() -> None:
     for subject in ANIMALS:
         s4 = _animal(subject, 4)[3]
-        assert len(s4) == 18 and Counter((t["condition"], t["screen_side"]) for t in s4) == S4_CELLS
+        cells = Counter((t["condition"], t["screen_side"]) for t in s4)
+        assert len(s4) == 18 and Counter(t["condition"] for t in s4) == {c: 3 for c in S4_CONDS}
+        assert sorted((cells[c, "left"], cells[c, "right"]) for c in S4_CONDS) == [(1, 2)] * 3 + [(2, 1)] * 3
         assert Counter(t["screen_side"] for t in s4) == {"left": 9, "right": 9}
+        assert all(t["type"] == "looming_wind" for t in s4)
         assert _max_run([t["screen_side"] for t in s4]) <= 2
         assert _max_run([t["condition"] for t in s4]) == 1  # no condition back-to-back
         assert all(t["lv_ratio_ms"] == 120 for t in s4)
@@ -278,7 +292,7 @@ def test_session_4_delays_follow_the_spec() -> None:
         if t["type"] != "baseline_visual":
             seen.setdefault(t["condition"], set()).add(_delay(cmd))
     assert seen == {"F1": {6647}, "F2": {6757}, "C1": {6567}, "L120_308": {6567},
-                    "L120_225": {6650}, "L120_119": {6756}, "W120": {6875}}
+                    "L120_225": {6650}, "L120_119": {6756}}
 
 
 def test_grid_paradigm_panel_schema_and_registry() -> None:

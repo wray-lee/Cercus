@@ -112,6 +112,17 @@ Dual-track record files are automatically generated in the `data/` directory, al
 
 Both files share `global_trial_id` as the join key for cross-referencing trial-level events with frame-level kinematics.
 
+### Moving LV Grid sessions to the sealed dataset
+
+Run every LV Grid session with Execution Mode = Kinematic, Trigger Speed 0 and Trigger Duration 2000 ms (the panel defaults), the same stillness gate as the existing data. `session_config` records the gate, and each trial's `kinematic_wait` event records how long it waited.
+
+LV Grid data (`LoomingGrid`, 4 sessions per animal) goes to `D:\Data\addition\lv_supp_202612\raw\<subject_id>\session{n}\`, never to the train, freeze or all sets. After each session:
+
+1. Run `python qc_session.py <folder with the animal's session files>` and check that it passes.
+2. Create `D:\Data\addition\lv_supp_202612\raw\<subject_id>\session<n>\` (for example `raw\cricket_007\session4\`).
+3. Copy `<subject_id>_session_<n>_events.csv` and `<subject_id>_session_<n>_kinematics.csv` from `data/` into it, unchanged.
+4. Do not delete the originals in `data/` until the copies are checked.
+
 ## 7. Web Monitor
 
 The dashboard runs an integrated web server (NiceGUI + uvicorn) accessible from any browser on the LAN.

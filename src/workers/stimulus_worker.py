@@ -302,12 +302,41 @@ class GenericWorker:
                 f"{' ...' if len(over) > 3 else ''}. Session not started."
             )
 
+    def _trigger_params(self) -> dict:
+        """evaluate_trigger arguments from the config.
+
+        Each declared channel binds via its schema ``role``. Unset roles keep
+        their disable sentinel: 0.0 for dist/angle, -1.0 for speed and 0.0 for
+        the window (a 0.0 SPEED means "stationary", not off).
+        """
+        trig = {"dist": 0.0, "angle": 0.0, "speed": -1.0, "speed_duration": 0.0}
+        for key, meta in self.paradigm.get_kinematic_trigger_schema().items():
+            role = meta.get("role")
+            if role is None:
+                continue
+            en_key = meta.get("enable_key")
+            if en_key and not bool(self.config.get(en_key, meta.get("enable_default", True))):
+                continue
+            trig[role] = float(self.config.get(key, meta.get("default", 0.0)))
+        return trig
+
     def _log_session_config(self, logger: GroundTruthLogger, clock: Any) -> None:
+        eng = KinematicEngine
+        gate = {}
+        if self.paradigm.kinematic_trigger_active(self.config):
+            # ponytail: mirrors the inline constants in KinematicEngine.update (duration-gated
+            # stationary trigger); hoist them to class attributes if they ever change again
+            cons = eng.USE_CONSERVATIVE_NOISE_PARAMS
+            gate = {"trigger": self._trigger_params(),
+                    "quiet_speed_threshold": 15.0 if cons else eng.QUIET_SPEED_THRESHOLD,
+                    "noise_gate_s": 0.030 if cons else 0.005}
         logger.log_event(
             "session_config", clock.getTime(),
             seed=self.config.get("Random Seed"),
             firmware=FIRMWARE_VERSION,
             first_global_trial_id=logger.global_trial_id + 1,
+            execution_mode=self.config.get("Execution Mode"),
+            **gate,
             **self.paradigm.session_metadata(),
         )
 
@@ -542,29 +571,11 @@ class GenericWorker:
                                 break
 
                     # --- Kinematic wait ---
+                    wait_s = None
                     if self.paradigm.kinematic_trigger_active(self.config):
                         self.kinematic_engine.reset()
-                        # Bind each declared channel to its evaluate_trigger
-                        # argument via its schema ``role``. Unset roles keep
-                        # their disable sentinel: 0.0 for dist/angle (see
-                        # kinematics.py:245/249), -1.0 for speed and 0.0 for
-                        # the window (a 0.0 SPEED means "stationary", not off).
-                        trig = {
-                            "dist": 0.0, "angle": 0.0,
-                            "speed": -1.0, "speed_duration": 0.0,
-                        }
-                        for key, meta in self.paradigm.get_kinematic_trigger_schema().items():
-                            role = meta.get("role")
-                            if role is None:
-                                continue
-                            en_key = meta.get("enable_key")
-                            if en_key and not bool(
-                                self.config.get(en_key, meta.get("enable_default", True))
-                            ):
-                                continue
-                            trig[role] = float(
-                                self.config.get(key, meta.get("default", 0.0))
-                            )
+                        trig = self._trigger_params()
+                        t_wait = clock.getTime()
                         while True:
                             self._sync_state(clear_keys=False)
                             if self.abort_flag:
@@ -598,6 +609,7 @@ class GenericWorker:
                                 trig["speed"],
                                 trig["speed_duration"],
                             ):
+                                wait_s = clock.getTime() - t_wait
                                 break
 
                     # Reset dual-clock drift before next trial
@@ -605,6 +617,9 @@ class GenericWorker:
 
                     logger.advance_trial()
                     logger.log_event("trial_start", clock.getTime(), **trial)
+                    if wait_s is not None:
+                        # record only: how long the kinematic gate held this trial back
+                        logger.log_event("kinematic_wait", clock.getTime(), wait_s=round(wait_s, 4))
                     self.kinematic_engine.reset()
                     hw_daemon.flush_input()
                     t_trial = clock.getTime()

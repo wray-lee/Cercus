@@ -22,7 +22,7 @@ from src.models.paradigm import (
     LV_GRID_ALL_CONDITIONS,
     LV_GRID_CONDITIONS,
     LV_GRID_PATTERN,
-    LV_GRID_S4_REPEATS,
+    LV_GRID_S4_CONDITIONS,
     LV_GRID_SESSION_SIZES,
     LoomingParadigm,
 )
@@ -89,12 +89,12 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
             expected_n = LV_GRID_SESSION_SIZES[sess_no - 1]
             kinds = Counter(LV_GRID_ALL_CONDITIONS[c]["type"] for c in conds)
             want = {1: {"baseline_wind": 6, "looming_wind": 12},
-                    4: {"baseline_wind": 2, "looming_wind": 16}}.get(
+                    4: {"looming_wind": 18}}.get(
                 sess_no, {"baseline_visual": 2, "looming_wind": 10})
             if n == expected_n and kinds != want:
                 fails.append(f"grid session {sess_no} composition {dict(kinds)} (expected {want})")
             dup = sorted(c for c, k in Counter(info["cells"]).items()
-                         if k > (LV_GRID_S4_REPEATS.get(c[0], 1) if sess_no == 4 else 1))
+                         if k > (2 if sess_no == 4 else 1))
             if dup:
                 fails.append(f"grid (condition, side) repeated within session {sess_no}: {dup}")
         else:
@@ -343,8 +343,12 @@ def _check_grid_animal(infos: list[dict]) -> bool:
         problems.append(f"grid sessions found {got}, an animal needs {want}")
     elif sum(i["trials"] for i in infos) == sum(LV_GRID_SESSION_SIZES):
         s4 = Counter(c for i in infos if i["session_no"] == 4 for c in i["cells"])
-        if s4 != {(c, side): k for c, k in LV_GRID_S4_REPEATS.items() for side in ("left", "right")}:
-            problems.append(f"grid session 4 cells {dict(s4)} (expected {LV_GRID_S4_REPEATS} per side)")
+        per_cond = Counter(c for c, _ in s4.elements())
+        lefts = sum(k for (_, side), k in s4.items() if side == "left")
+        if (per_cond != {c: 3 for c in LV_GRID_S4_CONDITIONS} or lefts != 9
+                or any(s4[(c, side)] == 0 for c in LV_GRID_S4_CONDITIONS for side in ("left", "right"))):
+            problems.append(f"grid session 4 cells {dict(s4)} (expected each of {LV_GRID_S4_CONDITIONS} "
+                            f"3 times, both sides, 9 left)")
         infos = [i for i in infos if i["session_no"] != 4]
         cells = Counter(c for i in infos for c in i["cells"] if c[0].startswith("L"))
         v120 = Counter(c for i in infos for c in i["cells"] if c[0] == "V120")
