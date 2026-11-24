@@ -319,16 +319,16 @@ _LV_CORE = (*(f"A{i}" for i in range(1, 7)), *(f"B{i}" for i in range(1, 7)),
 _LV_EXTRA = ("F1", "F2", "FV", "C1", "C2")
 
 
-# l/v 网格（每只动物 4 个 session，18/12/12/18）：
+# l/v 网格（每只动物 4 个 session，18/12/12/24）：
 # S1-S3（42 试次）：16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
-# S4（18 试次，全在 l/v 120）：冻结 loom F1/F2 / 异侧风 C1 / 配对同侧 looming 3 格，每条件 3 次（一侧 2 一侧 1）。
+# S4（24 试次，全在 l/v 120）：冻结 loom F1/F2 / 异侧风 C1 / 配对同侧 looming 3 格，每条件 4 次（左右各 2，EQ4）。
 LV_GRID_PATTERN = "LV Grid (4 sessions, per animal)"
 LV_GRID_SOAS_MS = {
     60: (-308, -261, -225, -180, -144, -119),
     120: (-373, -308, -261, -225, -119),
     180: (-600, -520, -480, -430, -287),
 }
-LV_GRID_SESSION_SIZES = (18, 12, 12, 18)
+LV_GRID_SESSION_SIZES = (18, 12, 12, 24)
 LV_GRID_CONDITIONS = {
     **{f"L{lv}_{-soa}": {"type": "looming_wind", "lv_ratio_ms": lv, "target_ttc_ms": soa}
        for lv, soas in LV_GRID_SOAS_MS.items() for soa in soas},
@@ -337,7 +337,7 @@ LV_GRID_CONDITIONS = {
     **{f"V{lv}": {"type": "baseline_visual", "lv_ratio_ms": lv, "target_ttc_ms": None}
        for lv in LV_GRID_SOAS_MS},
 }
-# S4 条件（冻结 / 异侧风取自补充实验表），每条件 3 次；与 S1-S3 的条件表分开，以免改变 S1-S3 的计划。
+# S4 条件（冻结 / 异侧风取自补充实验表），每条件 4 次；与 S1-S3 的条件表分开，以免改变 S1-S3 的计划。
 LV_GRID_S4_CONDITIONS = ("F1", "F2", "C1", "L120_308", "L120_225", "L120_119")
 LV_GRID_ALL_CONDITIONS = {**LV_GRID_CONDITIONS,
                           **{c: LV_SUPPLEMENT_CONDITIONS[c] for c in ("F1", "F2", "C1")}}
@@ -852,7 +852,7 @@ class LoomingParadigm(BaseParadigm):
 
 
 class LoomingGridParadigm(LoomingParadigm):
-    """Per-animal l/v grid (4 sessions, 18/12/12/18): same stimulus as Looming, own panel.
+    """Per-animal l/v grid (4 sessions, 18/12/12/24): same stimulus as Looming, own panel.
 
     The plan is a pure function of Subject ID, so Number of Repetitions and
     Random Seed do not exist here and Manual mode (unbounded sessions) is refused.
@@ -873,7 +873,7 @@ class LoomingGridParadigm(LoomingParadigm):
         schema["Execution Mode"]["choices"] = ["Kinematic", "Auto"]
         del schema["Number of Repetitions"], schema["Random Seed"]
         schema["note"]["label"] = (
-            "4 sessions per animal (18/12/12/18). Set Total Sessions and use one Subject ID "
+            "4 sessions per animal (18/12/12/24). Set Total Sessions and use one Subject ID "
             "ending in the animal number (e.g. cricket_007) for all of them.")
         return schema
 
@@ -991,13 +991,10 @@ class LoomingGridParadigm(LoomingParadigm):
 
     @classmethod
     def _lv_grid_s4(cls, plan_seed: int) -> list:
-        """S4: each condition 3 times, 2 on one side and 1 on the other (3 conditions lean
-        left, 3 right, drawn per animal, so 9 left / 9 right); no side more than twice in a
-        row, no condition back-to-back."""
+        """S4 (EQ4): each condition 4 times, 2 left and 2 right (12 / 12); no side more
+        than twice in a row, no condition back-to-back."""
         rng = random.Random(f"{plan_seed}/s4")
-        lean_left = set(rng.sample(LV_GRID_S4_CONDITIONS, 3))
-        items = [(c, side) for c in LV_GRID_S4_CONDITIONS
-                 for side in (("left", "left", "right") if c in lean_left else ("left", "right", "right"))]
+        items = [(c, side) for c in LV_GRID_S4_CONDITIONS for side in ("left", "right") * 2]
         return cls._constrained_order(items, [lambda x: x[1], lambda x: x[0]], rng, [2, 1])
 
 

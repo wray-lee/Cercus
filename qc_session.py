@@ -79,7 +79,7 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
     seen = set(conds.dropna())
     # grid cells are named L{lv}_{soa}; the supplement cohort (F/C/W120) shares S4's other names
     if seen and seen <= set(LV_GRID_ALL_CONDITIONS) and any(c.startswith("L") for c in seen):
-        # l/v grid: the session's size depends on its number (18/12/12/18)
+        # l/v grid: the session's size depends on its number (18/12/12/24)
         info["pattern"] = LV_GRID_PATTERN
         sess_no = int(starts.session_num.iloc[0]) if "session_num" in starts else 0
         info["session_no"] = sess_no
@@ -89,7 +89,7 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
             expected_n = LV_GRID_SESSION_SIZES[sess_no - 1]
             kinds = Counter(LV_GRID_ALL_CONDITIONS[c]["type"] for c in conds)
             want = {1: {"baseline_wind": 6, "looming_wind": 12},
-                    4: {"looming_wind": 18}}.get(
+                    4: {"looming_wind": 24}}.get(
                 sess_no, {"baseline_visual": 2, "looming_wind": 10})
             if n == expected_n and kinds != want:
                 fails.append(f"grid session {sess_no} composition {dict(kinds)} (expected {want})")
@@ -343,12 +343,9 @@ def _check_grid_animal(infos: list[dict]) -> bool:
         problems.append(f"grid sessions found {got}, an animal needs {want}")
     elif sum(i["trials"] for i in infos) == sum(LV_GRID_SESSION_SIZES):
         s4 = Counter(c for i in infos if i["session_no"] == 4 for c in i["cells"])
-        per_cond = Counter(c for c, _ in s4.elements())
-        lefts = sum(k for (_, side), k in s4.items() if side == "left")
-        if (per_cond != {c: 3 for c in LV_GRID_S4_CONDITIONS} or lefts != 9
-                or any(s4[(c, side)] == 0 for c in LV_GRID_S4_CONDITIONS for side in ("left", "right"))):
+        if s4 != {(c, side): 2 for c in LV_GRID_S4_CONDITIONS for side in ("left", "right")}:
             problems.append(f"grid session 4 cells {dict(s4)} (expected each of {LV_GRID_S4_CONDITIONS} "
-                            f"3 times, both sides, 9 left)")
+                            f"twice per side)")
         infos = [i for i in infos if i["session_no"] != 4]
         cells = Counter(c for i in infos for c in i["cells"] if c[0].startswith("L"))
         v120 = Counter(c for i in infos for c in i["cells"] if c[0] == "V120")

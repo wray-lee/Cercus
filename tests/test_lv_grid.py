@@ -1,4 +1,4 @@
-"""l/v grid (4 sessions per animal, 18/12/12/18; S4 all l/v 120, 6 conditions x 3): plan, delays, metadata, QC.
+"""l/v grid (4 sessions per animal, 18/12/12/24; S4 all l/v 120, 6 conditions x 4): plan, delays, metadata, QC.
 
 Seam: LoomingParadigm public API (generate_trials / prepare_trial / session_metadata),
 GenericWorker session_config event, qc_session.check_session.
@@ -267,9 +267,7 @@ def test_session_4_composition_order_and_wind() -> None:
     for subject in ANIMALS:
         s4 = _animal(subject, 4)[3]
         cells = Counter((t["condition"], t["screen_side"]) for t in s4)
-        assert len(s4) == 18 and Counter(t["condition"] for t in s4) == {c: 3 for c in S4_CONDS}
-        assert sorted((cells[c, "left"], cells[c, "right"]) for c in S4_CONDS) == [(1, 2)] * 3 + [(2, 1)] * 3
-        assert Counter(t["screen_side"] for t in s4) == {"left": 9, "right": 9}
+        assert len(s4) == 24 and cells == {(c, side): 2 for c in S4_CONDS for side in ("left", "right")}
         assert all(t["type"] == "looming_wind" for t in s4)
         assert _max_run([t["screen_side"] for t in s4]) <= 2
         assert _max_run([t["condition"] for t in s4]) == 1  # no condition back-to-back
