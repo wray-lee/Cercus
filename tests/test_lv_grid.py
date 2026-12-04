@@ -1,4 +1,4 @@
-"""l/v grid (4 sessions per animal, 18/12/12/24; S4 all l/v 120, 6 conditions x 4): plan, delays, metadata, QC.
+"""l/v grid (4 sessions per animal, 20/12/12/24, S1 opens with 2 naive V120; S4 all l/v 120, 6 conditions x 4): plan, delays, metadata, QC.
 
 Seam: LoomingParadigm public API (generate_trials / prepare_trial / session_metadata),
 GenericWorker session_config event, qc_session.check_session.
@@ -33,6 +33,12 @@ def _animal(subject: str, n: int = 3, **cfg: object) -> List[List[dict]]:
     return [para.generate_trials(LV_GRID_PATTERN) for _ in range(n)]
 
 
+def _main(s1: List[dict]) -> List[dict]:
+    """S1 without its 2 Pre-V trials."""
+    assert [t.get("phase") for t in s1[:2]] == ["pre_v_naive"] * 2
+    return s1[2:]
+
+
 def _max_run(xs: List[object]) -> int:
     return LoomingGridParadigm._max_consecutive(list(xs))
 
@@ -41,10 +47,23 @@ def _delay(cmd: str) -> int:
     return int(re.fullmatch(r"<[LR],(\d+)>", cmd).group(1))
 
 
+def test_pre_v_opens_session_1_before_any_wind() -> None:
+    for subject in ANIMALS:
+        s1 = _animal(subject, 1)[0]
+        pre = s1[:2]
+        assert [(t["condition"], t["type"], t["lv_ratio_ms"], t["wind_dir"], t["target_ttc_ms"]) for t in pre]             == [("V120", "baseline_visual", 120, "none", None)] * 2
+        first = "left" if int(subject[-3:]) % 2 == 0 else "right"  # even animals start left
+        assert [t["screen_side"] for t in pre] == [first, {"left": "right", "right": "left"}[first]]
+        assert all("phase" not in t for t in s1[2:])
+    later = [t for s in _animal("cricket_001", 4)[1:] for t in s]
+    assert all("phase" not in t for t in later)
+
+
 def test_one_animal_has_42_trials_with_the_specified_composition() -> None:
     for subject in ANIMALS:
         s1, s2, s3 = _animal(subject)
-        assert [len(s1), len(s2), len(s3)] == [18, 12, 12]
+        assert [len(s1), len(s2), len(s3)] == [20, 12, 12]
+        s1 = _main(s1)
         assert Counter(t["type"] for t in s1) == {"baseline_wind": 6, "looming_wind": 12}
         for s in (s2, s3):
             assert Counter(t["type"] for t in s) == {"baseline_visual": 2, "looming_wind": 10}
@@ -157,11 +176,13 @@ def test_trial_start_fields_and_session_config_event() -> None:
     assert len(cfgs) == 3
     assert [c["grid_session"] for c in cfgs] == [1, 2, 3]
     assert all(c["firmware"] == "hardware@3920573" and isinstance(c["plan_seed"], int) for c in cfgs)
-    assert len(events["trial_start"]) == 42
+    assert len(events["trial_start"]) == 44
+    assert [t.get("phase") for t in events["trial_start"][:3]] == ["pre_v_naive"] * 2 + [None]
+    assert sum("phase" in t for t in events["trial_start"]) == 2
     need = {"lv_ratio_ms", "target_ttc_ms", "condition", "screen_side", "wind_dir"}
     assert all(need <= set(t) for t in events["trial_start"])
     queued = events["wind_cmd_queued"]
-    assert len(queued) == 38  # 32 looming + 6 pure wind; the 4 visual trials send nothing
+    assert len(queued) == 38  # 32 looming + 6 pure wind; the 6 visual trials send nothing
     assert {e["dir"] for e in queued} == {"L", "R"}
 
 
@@ -174,7 +195,7 @@ def test_kinematic_gate_is_logged() -> None:
     cfg = next(c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "session_config")
     assert cfg["execution_mode"] == "Kinematic" and cfg["trigger"]["speed"] == 0.0
     assert cfg["quiet_speed_threshold"] == 15.0 and cfg["noise_gate_s"] == 0.030
-    assert names.count("kinematic_wait") == names.count("trial_start") == 18
+    assert names.count("kinematic_wait") == names.count("trial_start") == 20
     assert all(names[i - 1] == "trial_start" for i, n in enumerate(names) if n == "kinematic_wait")
 
 
@@ -207,6 +228,18 @@ def test_qc_animal_level_needs_all_four_sessions_and_each_cell_once(tmp_path: Pa
     assert not qc_session._check_grid_animal([i1, i2, i3, i4])
     assert qc_session._check_grid_animal([i1, i2, i3])          # session 4 missing
     assert qc_session._check_grid_animal([i1, i2, i4, i4])      # session 3 replaced by a repeat of 4
+
+    def pre_v_fails(sess: int, trials: List[dict]) -> List[str]:
+        ev_p, kin_p = _write_session(tmp_path, trials)
+        ev = pd.read_csv(ev_p)
+        ev["session_num"] = sess
+        ev.to_csv(ev_p, index=False)
+        return [f for f in qc_session.check_session(ev_p, kin_p)[0] if "Pre-V" in f]
+
+    assert not pre_v_fails(1, s1)
+    assert pre_v_fails(1, [s1[0], s1[2], s1[1], *s1[3:]])            # Pre-V after a wind/looming trial
+    assert pre_v_fails(1, [s1[0], dict(s1[1], screen_side=s1[0]["screen_side"]), *s1[2:]])  # both one side
+    assert pre_v_fails(2, [dict(s2[0], phase="pre_v_naive"), *s2[1:]])  # Pre-V outside session 1
     bad4 = [dict(t, screen_side="left") if t["condition"] == "C1" else t for t in s4]
     assert qc_session._check_grid_animal([i1, i2, i3, info(4, bad4, clean=False)])  # C1 twice on the left
 
@@ -244,7 +277,8 @@ def test_session_config_records_first_global_trial_id_for_resumed_cache(tmp_path
     assert f'"first_global_trial_id": {start.global_trial_id}' in cfg.details and start.global_trial_id == 43
 
 
-# sha256[:16] of json(sort_keys) of S1-S3 from commit f822298 (the 3-session plan); S4 must not move them.
+# sha256[:16] of json(sort_keys) of S1-S3 from commit f822298 (the 3-session plan). Pre-V (erratum 8)
+# keeps S2-S3 and S4; S1's other 18 keep their order unless the Pre-V junction breaks the run limit.
 S1_S3_DIGEST = {
     "cricket_001": "67f436493f14946c", "cricket_002": "dbedc44c35f9169d",
     "cricket_003": "f1dc4982d0c20085", "cricket_004": "7e8fdad139e96e33",
@@ -255,12 +289,29 @@ S1_S3_DIGEST = {
 S4_CONDS = ("F1", "F2", "C1", "L120_308", "L120_225", "L120_119")
 
 
+# S2-S3 digests (same json) and the animals whose S1 the Pre-V junction reshuffles, from efd0271.
+S2_S3_DIGEST = {
+    "cricket_001": "c620269d6e9f5be2", "cricket_002": "41f72ae1ef1b3bff",
+    "cricket_003": "72b606c793a2e2b6", "cricket_004": "7efc3272bd6931bc",
+    "cricket_005": "92f4f73589a5fa54", "cricket_006": "601ac1a5a9f5645b",
+    "cricket_007": "49a9fb546ecac332", "cricket_012": "7f4ffbc852c86478",
+    "cricket_100": "1d362b62e138580a",
+}
+S1_RESHUFFLED = {"cricket_001", "cricket_004", "cricket_006", "cricket_012"}
+
+
 def test_s1_to_s3_are_unchanged_since_the_three_session_plan() -> None:
     import hashlib
     import json
-    for subject, digest in S1_S3_DIGEST.items():
-        got = hashlib.sha256(json.dumps(_animal(subject, 4)[:3], sort_keys=True).encode()).hexdigest()[:16]
-        assert got == digest, subject
+
+    def digest(x: object) -> str:
+        return hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()[:16]
+
+    for subject in S1_S3_DIGEST:
+        s1, s2, s3 = _animal(subject)
+        assert digest([s2, s3]) == S2_S3_DIGEST[subject], subject
+        assert (digest([s1[2:], s2, s3]) == S1_S3_DIGEST[subject]) == (subject not in S1_RESHUFFLED), subject
+    # a reshuffle keeps the same 18 trials: covered by the composition test on S1[2:]
 
 
 def test_session_4_composition_order_and_wind() -> None:

@@ -319,8 +319,9 @@ _LV_CORE = (*(f"A{i}" for i in range(1, 7)), *(f"B{i}" for i in range(1, 7)),
 _LV_EXTRA = ("F1", "F2", "FV", "C1", "C2")
 
 
-# l/v 网格（每只动物 4 个 session，18/12/12/24）：
-# S1-S3（42 试次）：16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
+# l/v 网格（每只动物 4 个 session，20/12/12/24）：
+# S1 开头 2 个无经验纯视觉 Pre-V120（phase = pre_v_naive，任何风之前；勘误节 8），其后与原 S1 相同。
+# S1-S3（另 42 试次）：16 格联合 looming_wind × 左右各 1 + 纯风每臂左右各 1 + 纯视觉（120 臂 2 次，60/180 臂各 1 次）。
 # S4（24 试次，全在 l/v 120）：冻结 loom F1/F2 / 异侧风 C1 / 配对同侧 looming 3 格，每条件 4 次（左右各 2，EQ4）。
 LV_GRID_PATTERN = "LV Grid (4 sessions, per animal)"
 LV_GRID_SOAS_MS = {
@@ -328,7 +329,8 @@ LV_GRID_SOAS_MS = {
     120: (-373, -308, -261, -225, -119),
     180: (-600, -520, -480, -430, -287),
 }
-LV_GRID_SESSION_SIZES = (18, 12, 12, 24)
+LV_GRID_SESSION_SIZES = (20, 12, 12, 24)
+LV_GRID_PRE_V = 2  # S1 开头的 Pre-V120 个数
 LV_GRID_CONDITIONS = {
     **{f"L{lv}_{-soa}": {"type": "looming_wind", "lv_ratio_ms": lv, "target_ttc_ms": soa}
        for lv, soas in LV_GRID_SOAS_MS.items() for soa in soas},
@@ -852,7 +854,7 @@ class LoomingParadigm(BaseParadigm):
 
 
 class LoomingGridParadigm(LoomingParadigm):
-    """Per-animal l/v grid (4 sessions, 18/12/12/24): same stimulus as Looming, own panel.
+    """Per-animal l/v grid (4 sessions, 20/12/12/24): same stimulus as Looming, own panel.
 
     The plan is a pure function of Subject ID, so Number of Repetitions and
     Random Seed do not exist here and Manual mode (unbounded sessions) is refused.
@@ -873,7 +875,7 @@ class LoomingGridParadigm(LoomingParadigm):
         schema["Execution Mode"]["choices"] = ["Kinematic", "Auto"]
         del schema["Number of Repetitions"], schema["Random Seed"]
         schema["note"]["label"] = (
-            "4 sessions per animal (18/12/12/24). Set Total Sessions and use one Subject ID "
+            "4 sessions per animal (20/12/12/24). Set Total Sessions and use one Subject ID "
             "ending in the animal number (e.g. cricket_007) for all of them.")
         return schema
 
@@ -885,7 +887,7 @@ class LoomingGridParadigm(LoomingParadigm):
         return dict(self._session_meta)
 
     def _generate_grid_trials(self, p: dict) -> List[Dict[str, Any]]:
-        """One session of the 42-trial l/v grid; the plan is fixed per animal.
+        """One session of the 68-trial l/v grid; the plan is fixed per animal.
 
         The 3-session plan is a pure function of Subject ID (see ``_lv_grid_plan``),
         so a later launch with Session Number = k returns the same session k.
@@ -921,6 +923,8 @@ class LoomingGridParadigm(LoomingParadigm):
                 "screen_side": side,
                 "wind_dir": "none" if c["type"] == "baseline_visual" else side,
             }
+            if s == 0 and len(trials) < LV_GRID_PRE_V:
+                d["phase"] = "pre_v_naive"  # Pre-V: excluded from every primary test by this field
             if s == 3:  # S4: explicit freeze / contra columns on every trial
                 d["freeze_ttc_ms"] = c.get("freeze_ttc_ms")
                 d["contra"] = bool(c.get("contra"))
@@ -934,7 +938,8 @@ class LoomingGridParadigm(LoomingParadigm):
         """(plan_seed, animal_index, [session items]) for one animal.
 
         Constraints, all enforced or the plan raises (never silently truncated):
-        session sizes 18/12/12; the two trials of a looming cell (and of V120)
+        session sizes 20/12/12, S1 opening with 2 naive V120 (``_lv_grid_pre_v``);
+        otherwise the 42-trial grid: the two trials of a looming cell (and of V120)
         sit in different sessions, one per side; S1 = 6 pure-wind + 12 looming,
         S2/S3 = 10 looming + 2 visual; no side or l/v arm more than twice in a
         row; every session exactly side-balanced. V60 and V180 sit on opposite
@@ -984,10 +989,33 @@ class LoomingGridParadigm(LoomingParadigm):
                 ordered = [cls._constrained_order(it, [side_of, lv_of], rng) for it in sess]
             except RuntimeError:
                 continue
+            # S4 and Pre-V draw from their own streams, so S2-S4 are identical to efd0271
+            ordered[0] = cls._lv_grid_pre_v(ordered[0], idx, plan_seed)
             assert [len(o) for o in ordered] == list(LV_GRID_SESSION_SIZES[:3])
-            # S4 draws from its own stream, so S1-S3 are identical to the 3-session plan
             return plan_seed, idx, ordered + [cls._lv_grid_s4(plan_seed)]
         raise RuntimeError(f"No {LV_GRID_PATTERN} plan satisfies the constraints for {subject_id!r}")
+
+    @classmethod
+    def _lv_grid_pre_v(cls, s1: list, idx: int, plan_seed: int) -> list:
+        """Prepend the 2 naive V120 trials (one per side; even animal numbers start left).
+
+        The other 18 S1 trials keep their order unless the junction breaks the
+        side / l/v run limit (2); then only those 18 are reshuffled, from their own stream.
+        """
+        first = "left" if idx % 2 == 0 else "right"
+        pre = [("V120", first), ("V120", "right" if first == "left" else "left")]
+        keys = [lambda x: x[1], lambda x: LV_GRID_CONDITIONS[x[0]]["lv_ratio_ms"]]
+
+        def ok(seq: list) -> bool:
+            return all(len({k(y) for y in seq[i:i + 3]}) > 1
+                       for k in keys for i in range(len(seq) - 2))
+
+        rng = random.Random(f"{plan_seed}/pre_v")
+        for _ in range(1000):
+            if ok(pre + s1):
+                return pre + s1
+            s1 = cls._constrained_order(s1, keys, rng)
+        raise RuntimeError("No S1 order fits after the Pre-V trials")
 
     @classmethod
     def _lv_grid_s4(cls, plan_seed: int) -> list:
