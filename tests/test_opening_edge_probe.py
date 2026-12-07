@@ -17,8 +17,8 @@ from src.models.paradigm import PROBE_PATTERN, OpeningEdgeProbeParadigm
 from tests.test_wind_delay_guard import _run
 
 ANIMALS = [f"cricket_{i:03d}" for i in range(1, 13)]
-ANGLES = {"L120_800": 17.1, "L120_541": 25.0, "L120_450": 29.9, "L120_373": 35.7, "L120_308": 42.6}
-DELAYS = {"W120": 6875, "L120_800": 6075, "L120_541": 6334, "L120_450": 6425,
+ANGLES = {"L120_800": 17.1, "L120_583": 23.3, "L120_450": 29.9, "L120_373": 35.7, "L120_308": 42.6}
+DELAYS = {"W120_PROBE": 6075, "L120_800": 6075, "L120_583": 6292, "L120_450": 6425,
           "L120_373": 6502, "L120_308": 6567}
 
 
@@ -58,8 +58,8 @@ def test_delays_angles_and_preflight() -> None:
         ttc = P.PROBE_CONDITIONS[c]["target_ttc_ms"]
         assert OpeningEdgeProbeParadigm.angle_deg(ttc) == deg == round(
             math.degrees(2 * math.atan(120 / abs(ttc))), 1)
-    # every delay <= 6875 ms: a firmware limit of 6875 passes, 6874 is refused
-    for limit, ok in ((6875, True), (6874, False)):
+    # longest delay is 6567 ms (L120_308): a firmware limit of 6567 passes, 6566 is refused
+    for limit, ok in ((6567, True), (6566, False)):
         _, items = _run(PROBE_PATTERN, limit=limit, **{"Paradigm Class": "OpeningEdgeProbe",
                                                        "Subject ID": "cricket_002", "Total Sessions": 1})
         assert (not [i for i in items if i.get("action") == "worker_error"]) == ok
@@ -97,9 +97,22 @@ def test_session_config_has_condition_metadata() -> None:
     conds = cfgs[0]["conditions"]
     assert {c: v["wind_delay_ms"] for c, v in conds.items()} == DELAYS
     assert {c: v["angle_deg"] for c, v in conds.items() if v["angle_deg"]} == ANGLES
-    assert conds["W120"]["type"] == "baseline_wind" and conds["W120"]["angle_deg"] is None
+    assert conds["W120_PROBE"]["type"] == "baseline_wind" and conds["W120_PROBE"]["angle_deg"] is None
     starts = [c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "trial_start"]
     assert len(starts) == 24
+
+
+def test_probe_pure_wind_is_6075_and_grid_w120_stays_6875() -> None:
+    w = {**P.PROBE_CONDITIONS["W120_PROBE"], "condition": "W120_PROBE", "screen_side": "left", "wind_dir": "left"}
+    para = OpeningEdgeProbeParadigm(config={})
+    assert para.prepare_trial(w) == "<L,6075>" and para._baseline_delay == 6.075
+    # the 2-degree dot holds until wind + post, then the trial ends
+    assert para.process_frame(6.0, w, {})[2]["phase"] == "Baseline"
+    assert para.process_frame(6.075 + para._baseline_post + para._post_delay + 0.01, w, {})[0]
+    grid_w = {"type": "baseline_wind", "lv_ratio_ms": 120, "target_ttc_ms": None,
+              "condition": "W120", "screen_side": "left", "wind_dir": "left"}
+    assert P.LoomingGridParadigm(config={}).prepare_trial(grid_w) == "<L,6875>"
+    assert P.LoomingParadigm(config={}).prepare_trial(grid_w) == "<L,6875>"
 
 
 def test_panel_schema_and_registry() -> None:
