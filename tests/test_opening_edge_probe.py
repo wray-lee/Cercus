@@ -1,0 +1,127 @@
+"""Opening-edge probe (l/v 120, 6 conditions, 2 sessions x 24 per animal) and the
+regression guard that the l/v grid tables and plans are unchanged by it.
+
+Run: python -m pytest tests/test_opening_edge_probe.py
+"""
+import hashlib
+import json
+import math
+import re
+from collections import Counter
+from typing import List
+
+import pytest
+
+import src.models.paradigm as P
+from src.models.paradigm import PROBE_PATTERN, OpeningEdgeProbeParadigm
+from tests.test_wind_delay_guard import _run
+
+ANIMALS = [f"cricket_{i:03d}" for i in range(1, 13)]
+ANGLES = {"L120_800": 17.1, "L120_541": 25.0, "L120_450": 29.9, "L120_373": 35.7, "L120_308": 42.6}
+DELAYS = {"W120": 6875, "L120_800": 6075, "L120_541": 6334, "L120_450": 6425,
+          "L120_373": 6502, "L120_308": 6567}
+
+
+def _animal(subject: str, **cfg: object) -> List[List[dict]]:
+    para = OpeningEdgeProbeParadigm(config={"Subject ID": subject, "Session Number": 1,
+                                            "Total Sessions": 2, **cfg})
+    return [para.generate_trials(PROBE_PATTERN) for _ in range(2)]
+
+
+def _max_run(xs: list) -> int:
+    return OpeningEdgeProbeParadigm._max_consecutive(xs)
+
+
+def test_composition_order_and_fields() -> None:
+    for subject in ANIMALS:
+        for s in _animal(subject):
+            assert len(s) == 24
+            assert Counter((t["condition"], t["screen_side"]) for t in s) == {
+                (c, side): 2 for c in DELAYS for side in ("left", "right")}
+            assert _max_run([t["screen_side"] for t in s]) <= 2
+            assert _max_run([t["condition"] for t in s]) == 1
+            assert all(t["lv_ratio_ms"] == 120 and t["wind_dir"] == t["screen_side"] for t in s)
+            assert all("phase" not in t for t in s)  # no Pre-V
+            assert not [t for t in s if t["type"] == "baseline_visual"]  # no bv
+
+
+def test_delays_angles_and_preflight() -> None:
+    para = OpeningEdgeProbeParadigm(config={"Subject ID": "cricket_001"})
+    seen = {}
+    for t in _animal("cricket_001")[0]:
+        cmd = para.prepare_trial(t)
+        m = re.fullmatch(r"<([LR]),(\d+)>", cmd)
+        assert m[1] == t["wind_dir"][0].upper()
+        seen.setdefault(t["condition"], set()).add(int(m[2]))
+    assert seen == {c: {d} for c, d in DELAYS.items()}
+    for c, deg in ANGLES.items():
+        ttc = P.PROBE_CONDITIONS[c]["target_ttc_ms"]
+        assert OpeningEdgeProbeParadigm.angle_deg(ttc) == deg == round(
+            math.degrees(2 * math.atan(120 / abs(ttc))), 1)
+    # every delay <= 6875 ms: a firmware limit of 6875 passes, 6874 is refused
+    for limit, ok in ((6875, True), (6874, False)):
+        _, items = _run(PROBE_PATTERN, limit=limit, **{"Paradigm Class": "OpeningEdgeProbe",
+                                                       "Subject ID": "cricket_002", "Total Sessions": 1})
+        assert (not [i for i in items if i.get("action") == "worker_error"]) == ok
+
+
+def test_sessions_launch_independently_and_plan_is_per_animal() -> None:
+    first = _animal("cricket_007", **{"Random Seed": 1})
+    assert first == _animal("cricket_007", **{"Random Seed": "Auto"})
+    later = OpeningEdgeProbeParadigm(config={"Subject ID": "cricket_007", "Session Number": 2,
+                                             "Total Sessions": 1})
+    assert later.generate_trials(PROBE_PATTERN) == first[1]
+    assert first[0] != first[1] and _animal("cricket_008") != first
+
+
+@pytest.mark.parametrize("cfg", [
+    {"Subject ID": "cricket"},
+    {"Subject ID": "cricket_20261216_100000"},
+    {"Subject ID": "cricket_001", "Total Sessions": 3},
+    {"Subject ID": "cricket_001", "Total Sessions": -1},
+    {"Subject ID": "cricket_001", "Session Number": 2, "Total Sessions": 2},
+    {"Subject ID": "cricket_001", "Session Number": 3},
+    {"Subject ID": "cricket_001", "Execution Mode": "Manual"},
+])
+def test_invalid_launches_raise(cfg: dict) -> None:
+    with pytest.raises(ValueError):
+        OpeningEdgeProbeParadigm(config=cfg).generate_trials(PROBE_PATTERN)
+
+
+def test_session_config_has_condition_metadata() -> None:
+    logger, items = _run(PROBE_PATTERN, **{"Paradigm Class": "OpeningEdgeProbe",
+                                           "Subject ID": "cricket_003", "Total Sessions": 2})
+    assert not [i for i in items if i.get("action") == "worker_error"], items
+    cfgs = [c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "session_config"]
+    assert [c["probe_session"] for c in cfgs] == [1, 2]
+    conds = cfgs[0]["conditions"]
+    assert {c: v["wind_delay_ms"] for c, v in conds.items()} == DELAYS
+    assert {c: v["angle_deg"] for c, v in conds.items() if v["angle_deg"]} == ANGLES
+    assert conds["W120"]["type"] == "baseline_wind" and conds["W120"]["angle_deg"] is None
+    starts = [c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "trial_start"]
+    assert len(starts) == 48
+
+
+def test_panel_schema_and_registry() -> None:
+    schema = OpeningEdgeProbeParadigm.get_full_schema()
+    assert P.PARADIGM_REGISTRY["OpeningEdgeProbe"] is OpeningEdgeProbeParadigm
+    assert schema["Execution Mode"]["choices"] == ["Kinematic", "Auto"]
+    assert "Random Seed" not in schema and "Number of Repetitions" not in schema
+    assert OpeningEdgeProbeParadigm.get_available_patterns() == [PROBE_PATTERN]
+
+
+def _digest(x: object) -> str:
+    return hashlib.sha256(json.dumps(x, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def test_lv_grid_tables_and_plans_unchanged_since_83ac7f6() -> None:
+    """Digests recorded on 83ac7f6 before the probe was added."""
+    tables = {k: getattr(P, k) for k in dir(P) if k.startswith(("LV_GRID_", "LV_SUPPLEMENT_", "_LV_"))}
+    assert _digest(tables) == "f4883556bbc4bb25"
+    assert _digest([P.LoomingParadigm.EXPERIMENT_PATTERNS,
+                    P.LoomingGridParadigm.EXPERIMENT_PATTERNS]) == "aaa0b474faad1222"
+    plans = {}
+    for s in ("cricket_001", "cricket_002", "cricket_007", "cricket_012", "cricket_100"):
+        para = P.LoomingGridParadigm(config={"Subject ID": s, "Session Number": 1, "Total Sessions": 4})
+        plans[s] = [para.generate_trials(P.LV_GRID_PATTERN) for _ in range(4)]
+    assert _digest(plans) == "93c750d55798c0a2"
