@@ -1,4 +1,4 @@
-"""Opening-edge probe (l/v 120, 6 conditions, 2 sessions x 24 per animal) and the
+"""Opening-edge probe (l/v 120, 6 conditions, 12 trials per session, 2-3 sessions per animal) and the
 regression guard that the l/v grid tables and plans are unchanged by it.
 
 Run: python -m pytest tests/test_opening_edge_probe.py
@@ -22,10 +22,10 @@ DELAYS = {"W120": 6875, "L120_800": 6075, "L120_541": 6334, "L120_450": 6425,
           "L120_373": 6502, "L120_308": 6567}
 
 
-def _animal(subject: str, **cfg: object) -> List[List[dict]]:
+def _animal(subject: str, n: int = 3, **cfg: object) -> List[List[dict]]:
     para = OpeningEdgeProbeParadigm(config={"Subject ID": subject, "Session Number": 1,
-                                            "Total Sessions": 2, **cfg})
-    return [para.generate_trials(PROBE_PATTERN) for _ in range(2)]
+                                            "Total Sessions": n, **cfg})
+    return [para.generate_trials(PROBE_PATTERN) for _ in range(n)]
 
 
 def _max_run(xs: list) -> int:
@@ -35,9 +35,9 @@ def _max_run(xs: list) -> int:
 def test_composition_order_and_fields() -> None:
     for subject in ANIMALS:
         for s in _animal(subject):
-            assert len(s) == 24
+            assert len(s) == 12
             assert Counter((t["condition"], t["screen_side"]) for t in s) == {
-                (c, side): 2 for c in DELAYS for side in ("left", "right")}
+                (c, side): 1 for c in DELAYS for side in ("left", "right")}
             assert _max_run([t["screen_side"] for t in s]) <= 2
             assert _max_run([t["condition"] for t in s]) == 1
             assert all(t["lv_ratio_ms"] == 120 and t["wind_dir"] == t["screen_side"] for t in s)
@@ -68,19 +68,19 @@ def test_delays_angles_and_preflight() -> None:
 def test_sessions_launch_independently_and_plan_is_per_animal() -> None:
     first = _animal("cricket_007", **{"Random Seed": 1})
     assert first == _animal("cricket_007", **{"Random Seed": "Auto"})
-    later = OpeningEdgeProbeParadigm(config={"Subject ID": "cricket_007", "Session Number": 2,
-                                             "Total Sessions": 1})
-    assert later.generate_trials(PROBE_PATTERN) == first[1]
-    assert first[0] != first[1] and _animal("cricket_008") != first
+    for k in (2, 3):
+        later = OpeningEdgeProbeParadigm(config={"Subject ID": "cricket_007", "Session Number": k,
+                                                 "Total Sessions": 1})
+        assert later.generate_trials(PROBE_PATTERN) == first[k - 1]
+    assert len({str(s) for s in first}) == 3 and _animal("cricket_008") != first
 
 
 @pytest.mark.parametrize("cfg", [
     {"Subject ID": "cricket"},
     {"Subject ID": "cricket_20261216_100000"},
-    {"Subject ID": "cricket_001", "Total Sessions": 3},
     {"Subject ID": "cricket_001", "Total Sessions": -1},
-    {"Subject ID": "cricket_001", "Session Number": 2, "Total Sessions": 2},
-    {"Subject ID": "cricket_001", "Session Number": 3},
+    {"Subject ID": "cricket_001", "Total Sessions": 0},
+    {"Subject ID": "cricket_001", "Session Number": 0},
     {"Subject ID": "cricket_001", "Execution Mode": "Manual"},
 ])
 def test_invalid_launches_raise(cfg: dict) -> None:
@@ -99,7 +99,7 @@ def test_session_config_has_condition_metadata() -> None:
     assert {c: v["angle_deg"] for c, v in conds.items() if v["angle_deg"]} == ANGLES
     assert conds["W120"]["type"] == "baseline_wind" and conds["W120"]["angle_deg"] is None
     starts = [c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "trial_start"]
-    assert len(starts) == 48
+    assert len(starts) == 24
 
 
 def test_panel_schema_and_registry() -> None:

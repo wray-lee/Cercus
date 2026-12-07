@@ -1026,12 +1026,12 @@ class LoomingGridParadigm(LoomingParadigm):
         return cls._constrained_order(items, [lambda x: x[1], lambda x: x[0]], rng, [2, 1])
 
 
-# 开窗前沿小探针（12-16 揭盲后）：全 l/v 120，6 条件被试内交错，每只动物 2 session × 24 试次，
-# 每 session 每条件左右各 2。不含 bv 与 Pre-V。角度标签 = 2·atan(120 / |TTC|)。
-PROBE_PATTERN = "Opening-Edge Probe (l/v 120, 2 sessions x 24)"
+# 开窗前沿小探针（12-16 揭盲后）：全 l/v 120，6 条件被试内交错。每 session 12 试次 =
+# 6 条件 × 左右各 1（自身左右对称的完整块）；默认 2 session（24 试次/只），必要时加跑第 3 场。
+# 不含 bv 与 Pre-V。角度标签 = 2·atan(120 / |TTC|)。
+PROBE_PATTERN = "Opening-Edge Probe (l/v 120, 12 trials per session)"
 PROBE_LV_MS = 120
 PROBE_TTC_MS = (-800, -541, -450, -373, -308)
-PROBE_SESSIONS = 2
 PROBE_CONDITIONS = {
     "W120": {"type": "baseline_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": None},
     **{f"L120_{-t}": {"type": "looming_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": t}
@@ -1040,13 +1040,14 @@ PROBE_CONDITIONS = {
 
 
 class OpeningEdgeProbeParadigm(LoomingParadigm):
-    """Opening-edge probe at l/v 120: W120 + 5 looming+wind SOAs, 2 sessions x 24 per animal.
+    """Opening-edge probe at l/v 120: W120 + 5 looming+wind SOAs, 12 trials per session
+    (each condition once per side); 2 sessions by default, a 3rd if needed.
 
-    Same stimulus as Looming. The plan is a pure function of Subject ID, so
-    Session Number = 1 or 2 can be launched on its own; Manual mode is refused.
+    Same stimulus as Looming. Session k's order is a pure function of (Subject ID, k),
+    so any Session Number can be launched on its own; Manual mode is refused.
     """
 
-    EXPERIMENT_PATTERNS = {PROBE_PATTERN: {"type": "opening_edge_probe", "sessions": PROBE_SESSIONS}}
+    EXPERIMENT_PATTERNS = {PROBE_PATTERN: {"type": "opening_edge_probe"}}
 
     def __init__(self, debug_mode: bool = False, config: Optional[dict] = None) -> None:
         super().__init__(debug_mode, config)
@@ -1058,8 +1059,8 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
         schema["Execution Mode"]["choices"] = ["Kinematic", "Auto"]
         del schema["Number of Repetitions"], schema["Random Seed"]
         schema["note"]["label"] = (
-            "Opening-edge probe: 2 sessions x 24 per animal. Use one Subject ID ending in "
-            "the animal number (e.g. cricket_007) for both sessions.")
+            "Opening-edge probe: 12 trials per session, 2 sessions per animal (3rd if needed). "
+            "Use one Subject ID ending in the animal number (e.g. cricket_007) for all of them.")
         return schema
 
     @staticmethod
@@ -1071,18 +1072,16 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
 
     def generate_trials(self, pattern_key: str) -> List[Dict[str, Any]]:
         self._apply_random_seed(self.config)  # only records the seed; the plan does not use it
-        n = self.EXPERIMENT_PATTERNS[pattern_key]["sessions"]
+        self.EXPERIMENT_PATTERNS[pattern_key]  # unknown pattern -> KeyError
         if self.config.get("Execution Mode") == "Manual":
             raise ValueError(f"{PROBE_PATTERN} does not support Manual mode (use Kinematic or Auto)")
         start = int(self.config.get("Session Number", 1)) - 1
         total = self.config.get("Total Sessions")
-        if total is not None and (int(total) == -1 or start + int(total) > n):
-            raise ValueError(f"{PROBE_PATTERN} has {n} sessions: Session Number={start + 1} with "
-                             f"Total Sessions={total} would run outside sessions 1-{n}")
+        if start < 0 or (total is not None and int(total) < 1):
+            raise ValueError(f"{PROBE_PATTERN} needs Session Number >= 1 and a finite Total Sessions "
+                             f"(got {start + 1}, {total}; Manual / -1 is not supported)")
         s = start + self._mixed_calls
         self._mixed_calls += 1
-        if not 0 <= s < n:
-            raise ValueError(f"{PROBE_PATTERN} has no session {s + 1} (valid: 1-{n})")
 
         subject = str(self.config.get("Subject ID", ""))
         m = re.search(r"(?<!\d)(\d{1,4})$", subject)
@@ -1093,14 +1092,14 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
         lead_ms = int(round(self._collision_time_s(PROBE_LV_MS / 1000, self.init_deg) * 1000))
         self._session_meta = {
             "pattern": PROBE_PATTERN, "plan_seed": plan_seed, "animal_index": int(m.group(1)),
-            "probe_session": s + 1, "trials_per_condition_side": 2,
+            "probe_session": s + 1, "trials_per_condition_side": 1,
             "conditions": {c: {**v, "angle_deg": v["target_ttc_ms"] and self.angle_deg(v["target_ttc_ms"]),
                                "wind_delay_ms": lead_ms + (v["target_ttc_ms"] or 0)}
                            for c, v in PROBE_CONDITIONS.items()},
         }
 
         rng = random.Random(f"{plan_seed}/s{s + 1}")
-        items = [(c, side) for c in PROBE_CONDITIONS for side in ("left", "right") * 2]
+        items = [(c, side) for c in PROBE_CONDITIONS for side in ("left", "right")]
         order = self._constrained_order(items, [lambda x: x[1], lambda x: x[0]], rng, [2, 1])
         return [{**PROBE_CONDITIONS[c], "condition": c, "screen_side": side, "wind_dir": side}
                 for c, side in order]
