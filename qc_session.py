@@ -1,14 +1,22 @@
 """Per-animal QC gate for a raw recording folder.
 
-Usage: python qc_session.py <folder with one animal's two sessions>
+Usage: python qc_session.py --mode {orig,ex,ex2} <folder with one animal's sessions>
+
+  orig  original experiment: 2 sessions x 18 trials, one of bv / bw / a single-SOA looming_wind
+  ex    supplement l/v grid: 4 sessions, 20/12/12/24 (S1 opens with Pre-V120 L + R)
+  ex2   opening-edge probe: 2 sessions (a 3rd allowed) x 12 trials, 6 conditions x L/R once
 
 Checks per session: event completeness, trial composition, wind delivery and
-timing, Arduino telemetry, all three kinematics channels, and duration.
-Exit 0 = animal PASS, 1 = FAIL, 2 = usage error.
+timing (looming and pure-wind trials), Arduino telemetry, all three kinematics
+channels, and duration. A folder whose sessions do not fit --mode fails with
+"mode mismatch". Sessions still to come (e.g. only S1 of ex so far) are reported
+as "animal incomplete", not as a FAIL.
+Exit 0 = every animal PASS (complete or incomplete), 1 = FAIL, 2 = usage error.
 """
 
 from __future__ import annotations
 
+import argparse
 import glob
 import os
 import re
@@ -29,6 +37,14 @@ from src.models.paradigm import (
 )
 
 EXPECTED_TRIALS = 18
+MODES = ("orig", "ex", "ex2")
+# ex2 opening-edge probe, copied from feat/opening-edge-probe@8e75841 (PROBE_*): main's src/ stays untouched.
+# ponytail: local copy; import from src.models.paradigm once the probe branch is merged.
+PROBE_PATTERN = "Opening-Edge Probe (l/v 120, 12 trials per session)"
+PROBE_W_DELAY_MS = 6075  # W120_PROBE wind, aligned with L120_800 (not the 6875 ms l/v 120 lead)
+PROBE_CONDITIONS = ("W120_PROBE", "L120_800", "L120_583", "L120_450", "L120_373", "L120_308")
+PROBE_MAX_SESSIONS = 3  # 2 by default, a 3rd allowed
+SESSIONS_NEEDED = {"orig": 2, "ex": len(LV_GRID_SESSION_SIZES), "ex2": 2}
 ONSET_TOL_MS = 60.0
 PULSE_MIN_MS, PULSE_MAX_MS = 100.0, 400.0
 
@@ -60,7 +76,25 @@ def _mixed_pattern(conds: set) -> tuple[str, int] | None:
     return (hits[0][1], hits[0][2]) if hits else None
 
 
-def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], dict]:
+def _lead_ms(lv_ms: int) -> int:
+    """Looming lead from 2 deg to collision; a pure-wind trial at this l/v blows here."""
+    return int(round(LoomingParadigm._collision_time_s(lv_ms / 1000.0, 2.0) * 1000))
+
+
+def _mode_mismatch(mode: str, seen: set) -> str | None:
+    if mode == "orig" and seen:
+        return f"mode mismatch: --mode orig expects unlabelled trials, found conditions {sorted(seen)}"
+    pool = {"ex": set(LV_GRID_ALL_CONDITIONS), "ex2": set(PROBE_CONDITIONS)}.get(mode)
+    if pool is not None and not seen:
+        return f"mode mismatch: --mode {mode} expects condition labels, found unlabelled (orig) trials"
+    if pool is not None and not seen <= pool:
+        return f"mode mismatch: conditions {sorted(seen - pool)} are not part of --mode {mode}"
+    return None
+
+
+def check_session(ev_path: str, kin_path: str,
+                  mode: str | None = None) -> tuple[list[str], list[str], dict]:
+    """mode None = legacy auto-detect (grid / lv_mixed / unlabelled); else one of MODES."""
     fails: list[str] = []
     warns: list[str] = []
     info: dict = {}
@@ -78,13 +112,20 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
     conds = starts.details.fillna("").str.extract(r'"condition": "([A-Za-z0-9_]+)"')[0]
     expected_n = EXPECTED_TRIALS
     seen = set(conds.dropna())
-    # grid cells are named L{lv}_{soa}; the supplement cohort (F/C/W120) shares S4's other names
-    if seen and seen <= set(LV_GRID_ALL_CONDITIONS) and any(c.startswith("L") for c in seen):
+    if mode is not None:
+        bad = _mode_mismatch(mode, seen)
+        if bad:
+            return [bad], warns, {**info, "mismatch": True}
+    sides = starts.details.fillna("").str.extract(r'"screen_side": "(left|right)"')[0]
+    sess_no = int(starts.session_num.iloc[0]) if "session_num" in starts and n else 0
+    # Auto-detect only: grid cells are named L{lv}_{soa} and the supplement cohort (F/C/W120)
+    # shares S4's other names. --mode ex needs no such guess, so an S4 cut short before
+    # its first L120 trial is still read as S4.
+    if mode == "ex" or (mode is None and seen and seen <= set(LV_GRID_ALL_CONDITIONS)
+                        and any(c.startswith("L") for c in seen)):
         # l/v grid: the session's size depends on its number (20/12/12/24)
         info["pattern"] = LV_GRID_PATTERN
-        sess_no = int(starts.session_num.iloc[0]) if "session_num" in starts else 0
         info["session_no"] = sess_no
-        sides = starts.details.fillna("").str.extract(r'"screen_side": "(left|right)"')[0]
         phases = starts.details.fillna("").str.extract(r'"phase": "([a-z_]+)"')[0]
         pre = phases.eq("pre_v_naive").to_numpy()
         info["pre_v"] = [(c, sd) for c, sd, p in zip(conds, sides, pre) if p]
@@ -111,6 +152,26 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
         else:
             fails.append(f"grid session number {sess_no} not in 1-{len(LV_GRID_SESSION_SIZES)}")
             expected_n = n
+    elif mode == "ex2":
+        info["pattern"], info["session_no"], expected_n = PROBE_PATTERN, sess_no, 12
+        info["cells"] = sorted(zip(conds, sides))
+        if not 1 <= sess_no <= PROBE_MAX_SESSIONS:
+            fails.append(f"probe session number {sess_no} not in 1-{PROBE_MAX_SESSIONS}")
+        want = {(c, sd): 1 for c in PROBE_CONDITIONS for sd in ("left", "right")}
+        if n == expected_n and Counter(info["cells"]) != want:
+            fails.append(f"probe session {sess_no} cells {dict(Counter(info['cells']))} "
+                         "(expected each of the 6 conditions once per side)")
+        if LoomingParadigm._max_consecutive(list(sides)) > 2:
+            fails.append("probe order: the same side more than 2 trials in a row")
+        if LoomingParadigm._max_consecutive(list(conds)) > 1:
+            fails.append("probe order: a condition back-to-back")
+    elif mode == "orig":
+        kinds = starts.details.fillna("").str.extract(r'"type": "([a-z_]+)"')[0]
+        socs = starts.details.fillna("").str.extract(r'"target_ttc_ms": ([-0-9]+)')[0]
+        if kinds.nunique() != 1:
+            fails.append(f"orig session mixes trial types {kinds.value_counts().to_dict()}")
+        if socs.nunique() > 1:
+            fails.append(f"orig session mixes SOAs {sorted(socs.dropna().unique())}")
     elif conds.notna().any():
         mixed = _mixed_pattern(set(conds.dropna()))
         if mixed is None:
@@ -152,6 +213,12 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
         warns.append("no escape/startle responses in a looming_wind session")
 
     # collision + wind per trial
+    lvs = starts.details.fillna("").str.extract(r'"lv_ratio_ms": (\d+)')[0]
+    queued = {}  # global_trial_id -> delay_ms of the logged <DIR,DELAY_MS> (newer recordings only)
+    for _, r in ev[ev.event_name == "wind_cmd_queued"].iterrows():
+        m = re.search(r'"delay_ms": (\d+)', str(r.details))
+        if m:
+            queued[int(r.global_trial_id)] = int(m[1])
     coll = {}
     for _, r in trans.iterrows():
         if '"to_phase": "Collision_TTC0"' in str(r.details):
@@ -164,11 +231,26 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
     if not wind_session and vals != [0]:
         warns.append(f"visual-only session has stim_state values {vals}")
     onsets, errs, durs, durs_detail, missing = [], [], [], [], 0
+    bw_onsets, bw_errs, bw_noms, bw_missing = [], [], set(), 0
     gid = kin.global_trial_id.to_numpy()
     sys_t = kin.sys_time.to_numpy(float)
-    for _, r in starts.iterrows():
+    for (_, r), typ, cond, lv in zip(starts.iterrows(), types, conds, lvs):
         tid = int(r.global_trial_id)
-        if types[starts.global_trial_id == tid].iloc[0] != "looming_wind":
+        if typ == "baseline_wind":
+            # pure wind: the valve fires a fixed delay after trial_start (there is no Collision_TTC0)
+            idx = np.flatnonzero((gid == tid) & (stim != 0))
+            if not len(idx):
+                bw_missing += 1
+                continue
+            bw_onsets.append((sys_t[idx[0]] - float(r.timestamp)) * 1000.0)
+            durs_detail.append((tid, (sys_t[idx[-1]] - sys_t[idx[0]]) * 1000.0))
+            nom = (PROBE_W_DELAY_MS if cond == "W120_PROBE"
+                   else _lead_ms(int(lv)) if isinstance(lv, str) else queued.get(tid))
+            if nom is not None:  # orig bw logs no l/v, and older files have no wind_cmd_queued
+                bw_noms.add(nom)
+                bw_errs.append(bw_onsets[-1] - nom)
+            continue
+        if typ != "looming_wind":
             continue
         if tid not in coll:
             warns.append(f"trial {tid} has no Collision_TTC0 event")
@@ -184,9 +266,17 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
         d = (sys_t[idx[-1]] - sys_t[idx[0]]) * 1000.0
         durs.append(d)
         durs_detail.append((tid, d))
-    info["wind_pulses"] = len(onsets)
+    info["wind_pulses"] = len(onsets) + len(bw_onsets)
     if missing:
         fails.append(f"{missing} looming trials without a wind pulse")
+    if bw_missing:
+        fails.append(f"{bw_missing} pure-wind trials without a wind pulse")
+    if bw_errs and abs(float(np.median(bw_errs))) > ONSET_TOL_MS:
+        fails.append(f"pure-wind onset median error {float(np.median(bw_errs)):+.0f} ms "
+                     f"vs nominal delay {sorted(bw_noms)} ms after trial_start")
+    if bw_onsets and not onsets:  # pure-wind session: show its onset instead of n/a
+        info["onset_med_ms"] = float(np.median(bw_onsets))
+        info["nominal_ms"] = next(iter(bw_noms)) if len(bw_noms) == 1 else None
     if onsets:
         nominal = float(ttc.dropna().iloc[0]) if ttc.nunique() == 1 else None
         med = float(np.median(onsets))
@@ -197,11 +287,11 @@ def check_session(ev_path: str, kin_path: str) -> tuple[list[str], list[str], di
             fails.append(f"wind onset median {med:.0f} ms vs nominal {nominal:.0f}"
                          if nominal is not None else
                          f"wind onset median error {med_err:+.0f} ms vs per-trial SOA")
-        odd = [(t, d) for t, d in durs_detail
-               if d < PULSE_MIN_MS or d > PULSE_MAX_MS]
-        if odd:
-            detail = ", ".join(f"trial {t}: {d:.0f} ms" for t, d in odd[:3])
-            warns.append(f"odd wind pulse duration ({detail})")
+    odd = [(t, d) for t, d in durs_detail
+           if d < PULSE_MIN_MS or d > PULSE_MAX_MS]
+    if odd:
+        detail = ", ".join(f"trial {t}: {d:.0f} ms" for t, d in odd[:3])
+        warns.append(f"odd wind pulse duration ({detail})")
 
     # stray wind outside [trial_start, trial_stop]
     windows = []
@@ -371,7 +461,30 @@ def _check_grid_animal(infos: list[dict]) -> bool:
     return bool(problems)
 
 
-def main(folder: str) -> int:
+def _animal_level(mode: str, infos: list[dict]) -> tuple[bool, str | None]:
+    """Prints animal-level problems; returns (FAIL, note on sessions still to come or None)."""
+    need = SESSIONS_NEEDED[mode]
+    if mode == "orig":
+        nos = list(range(1, len(infos) + 1))
+    else:
+        nos = sorted(i.get("session_no", 0) for i in infos)
+    top = len(LV_GRID_SESSION_SIZES) if mode == "ex" else PROBE_MAX_SESSIONS if mode == "ex2" else need
+    if len(set(nos)) == len(nos) and set(nos) <= set(range(1, top + 1)) and len(nos) < need:
+        return False, (f"animal incomplete: {len(nos)}/{need} sessions so far {nos}; "
+                       "animal-level checks run once all are in")
+    if mode == "ex":
+        return _check_grid_animal(infos), None
+    problems = []
+    if len(nos) > top:
+        problems.append(f"{len(nos)} sessions found, an animal has at most {top}")
+    if mode == "ex2" and len(set(nos)) != len(nos):
+        problems.append(f"probe session numbers repeated: {nos}")
+    for msg in problems:
+        print("      " + paint(f"❌   {msg}", RED))
+    return bool(problems), None
+
+
+def main(folder: str, mode: str) -> int:
     evs = sorted(glob.glob(os.path.join(folder, "*_events.csv")))
     if not evs:
         print(f"no events files in {folder}")
@@ -383,7 +496,7 @@ def main(folder: str) -> int:
         animal, date, time, sess = _parse_name(name)
         groups.setdefault((animal, date, time), []).append((sess, ev_path))
 
-    n_pass = 0
+    n_pass = n_pending = 0
     for (animal, date, _time), items in sorted(groups.items()):
         results = []
         for sess, ev_path in sorted(items):
@@ -394,23 +507,23 @@ def main(folder: str) -> int:
                 results.append((sess, ["events file is empty (session not "
                                        "closed normally)"], [], {}))
             else:
-                results.append((sess, *check_session(ev_path, kin_path)))
+                results.append((sess, *check_session(ev_path, kin_path, mode)))
         paradigm = _paradigm(results[0][3]) if results else "?"
         print()
         print(paint(f"🦗  {animal}   ·   {paradigm}   ·   {date}", BOLD))
         print(paint(SEP, DIM))
-        animal_fail = False
-        grid = [r[3] for r in results if r[3].get("pattern") == LV_GRID_PATTERN]
-        if grid:
-            animal_fail = _check_grid_animal(grid)
-        elif len(results) != 2:
-            print("      " + paint(
-                f"⚠️   {len(results)} session(s) found (an animal needs 2)",
-                YELLOW))
+        if any(r[3].get("mismatch") for r in results):
+            animal_fail, pending = True, None  # the session lines below say why
+        else:
+            animal_fail, pending = _animal_level(mode, [r[3] for r in results])
+        if pending:
+            print("      " + paint(f"⏳   {pending}", YELLOW))
+            n_pending += 1
         for sess, fails, warns, info in results:
             if fails:
                 animal_fail = True
-            print(_session_line(sess, fails, info))
+            print(_session_line(sess, fails, info) if not info.get("mismatch") else
+                  f"  {paint('❌', RED)}  session {sess}   {info['trials']} trials, not checked further")
             for f in fails:
                 print("      " + paint(f"❌   {f}", RED))
             for w in warns:
@@ -420,16 +533,19 @@ def main(folder: str) -> int:
             print("  " + paint("🏁  RESULT  FAIL", "1;31"))
         else:
             n_pass += 1
-            print("  " + paint("🏁  RESULT  PASS", "1;32"))
+            print("  " + paint("🏁  RESULT  PASS" + ("  (sessions so far; animal incomplete)"
+                                                    if pending else ""), "1;32"))
     print()
     total = len(groups)
-    print(paint(f"📊  SUMMARY   {n_pass}/{total} animals PASS",
+    print(paint(f"📊  SUMMARY   [{mode}]  {n_pass}/{total} animals PASS"
+                + (f" ({n_pending} incomplete)" if n_pending else ""),
                 "1;32" if n_pass == total else "1;31"))
     return 0 if n_pass == total else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print(__doc__)
-        raise SystemExit(2)
-    raise SystemExit(main(sys.argv[1]))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--mode", required=True, choices=MODES)
+    ap.add_argument("folder")
+    a = ap.parse_args()  # usage errors exit 2
+    raise SystemExit(main(a.folder, a.mode))
