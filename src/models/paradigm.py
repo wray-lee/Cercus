@@ -1030,6 +1030,7 @@ class LoomingGridParadigm(LoomingParadigm):
 # 6 条件 × 左右各 1（自身左右对称的完整块）；默认 2 session（24 试次/只），必要时加跑第 3 场。
 # 不含 bv 与 Pre-V。角度标签 = 2·atan(120 / |TTC|)。
 PROBE_PATTERN = "Opening-Edge Probe (l/v 120, 12 trials per session)"
+PROBE_FAR_PATTERN = "Opening-Edge Far Probe (l/v 120, 12 trials per session)"
 PROBE_LV_MS = 120
 PROBE_TTC_MS = (-800, -583, -450, -373, -308)
 # 探针专用纯风：给风延迟对齐 L120_800（6875 - 800），不用 Looming/LoomingGrid 的 W120 = 6875 ms。
@@ -1038,6 +1039,15 @@ PROBE_CONDITIONS = {
     "W120_PROBE": {"type": "baseline_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": None},
     **{f"L120_{-t}": {"type": "looming_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": t}
        for t in PROBE_TTC_MS},
+}
+PROBE_FAR_CONDITIONS = {
+    "W120_PROBE": {"type": "baseline_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": None,
+                   "wind_delay_ms": PROBE_W_DELAY_MS, "contra": False},
+    "W120_FAR": {"type": "baseline_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": None,
+                 "wind_delay_ms": 3675, "contra": False},
+    **{f"L120_{-t}": {"type": "looming_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": t, "contra": False}
+       for t in (-800, -2000, -3200)},
+    "C120_800": {"type": "looming_wind", "lv_ratio_ms": PROBE_LV_MS, "target_ttc_ms": -800, "contra": True},
 }
 
 
@@ -1049,7 +1059,10 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
     so any Session Number can be launched on its own; Manual mode is refused.
     """
 
-    EXPERIMENT_PATTERNS = {PROBE_PATTERN: {"type": "opening_edge_probe"}}
+    EXPERIMENT_PATTERNS = {
+        PROBE_PATTERN: {"type": "opening_edge_probe"},
+        PROBE_FAR_PATTERN: {"type": "opening_edge_far_probe"},
+    }
 
     def __init__(self, debug_mode: bool = False, config: Optional[dict] = None) -> None:
         super().__init__(debug_mode, config)
@@ -1074,20 +1087,21 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
 
     def prepare_trial(self, trial_context: dict) -> str:
         cmd = super().prepare_trial(trial_context)
-        if trial_context["type"] == "baseline_wind":  # pure wind at PROBE_W_DELAY_MS, not the 6875 ms lead
-            self._baseline_delay = PROBE_W_DELAY_MS / 1000.0
-            cmd = cmd and f"{cmd[:3]}{PROBE_W_DELAY_MS}>"
+        if trial_context["type"] == "baseline_wind":  # pure wind per-condition delay (default 6075 ms)
+            delay_ms = int(trial_context.get("wind_delay_ms", PROBE_W_DELAY_MS))
+            self._baseline_delay = delay_ms / 1000.0
+            cmd = cmd and f"{cmd[:3]}{delay_ms}>"
         return cmd
 
     def generate_trials(self, pattern_key: str) -> List[Dict[str, Any]]:
         self._apply_random_seed(self.config)  # only records the seed; the plan does not use it
-        self.EXPERIMENT_PATTERNS[pattern_key]  # unknown pattern -> KeyError
+        spec = self.EXPERIMENT_PATTERNS[pattern_key]  # unknown pattern -> KeyError
         if self.config.get("Execution Mode") == "Manual":
-            raise ValueError(f"{PROBE_PATTERN} does not support Manual mode (use Kinematic or Auto)")
+            raise ValueError(f"{pattern_key} does not support Manual mode (use Kinematic or Auto)")
         start = int(self.config.get("Session Number", 1)) - 1
         total = self.config.get("Total Sessions")
         if start < 0 or (total is not None and int(total) < 1):
-            raise ValueError(f"{PROBE_PATTERN} needs Session Number >= 1 and a finite Total Sessions "
+            raise ValueError(f"{pattern_key} needs Session Number >= 1 and a finite Total Sessions "
                              f"(got {start + 1}, {total}; Manual / -1 is not supported)")
         s = start + self._mixed_calls
         self._mixed_calls += 1
@@ -1095,23 +1109,28 @@ class OpeningEdgeProbeParadigm(LoomingParadigm):
         subject = str(self.config.get("Subject ID", ""))
         m = re.search(r"(?<!\d)(\d{1,4})$", subject)
         if not m:
-            raise ValueError(f"{PROBE_PATTERN} needs a stable Subject ID ending in the animal number "
+            raise ValueError(f"{pattern_key} needs a stable Subject ID ending in the animal number "
                              f"of 1-4 digits (e.g. cricket_007); got {subject!r}")
-        plan_seed = int(hashlib.sha256(f"opening-edge-probe/{subject}".encode()).hexdigest()[:8], 16)
+        is_far = spec["type"] == "opening_edge_far_probe"
+        conds = PROBE_FAR_CONDITIONS if is_far else PROBE_CONDITIONS
+        seed_ns = "opening-edge-far-probe" if is_far else "opening-edge-probe"
+        plan_seed = int(hashlib.sha256(f"{seed_ns}/{subject}".encode()).hexdigest()[:8], 16)
         lead_ms = int(round(self._collision_time_s(PROBE_LV_MS / 1000, self.init_deg) * 1000))
         self._session_meta = {
-            "pattern": PROBE_PATTERN, "plan_seed": plan_seed, "animal_index": int(m.group(1)),
+            "pattern": pattern_key, "plan_seed": plan_seed, "animal_index": int(m.group(1)),
             "probe_session": s + 1, "trials_per_condition_side": 1,
             "conditions": {c: {**v, "angle_deg": v["target_ttc_ms"] and self.angle_deg(v["target_ttc_ms"]),
-                               "wind_delay_ms": PROBE_W_DELAY_MS if v["target_ttc_ms"] is None
-                               else lead_ms + v["target_ttc_ms"]}
-                           for c, v in PROBE_CONDITIONS.items()},
+                               "wind_delay_ms": v.get("wind_delay_ms", PROBE_W_DELAY_MS)
+                               if v["target_ttc_ms"] is None else lead_ms + v["target_ttc_ms"]}
+                           for c, v in conds.items()},
         }
 
         rng = random.Random(f"{plan_seed}/s{s + 1}")
-        items = [(c, side) for c in PROBE_CONDITIONS for side in ("left", "right")]
+        items = [(c, side) for c in conds for side in ("left", "right")]
         order = self._constrained_order(items, [lambda x: x[1], lambda x: x[0]], rng, [2, 1])
-        return [{**PROBE_CONDITIONS[c], "condition": c, "screen_side": side, "wind_dir": side}
+        flip = {"left": "right", "right": "left"}
+        return [{**conds[c], "condition": c, "screen_side": side,
+                 "wind_dir": flip[side] if conds[c].get("contra") else side}
                 for c, side in order]
 
 

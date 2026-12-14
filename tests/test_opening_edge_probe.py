@@ -13,7 +13,7 @@ from typing import List
 import pytest
 
 import src.models.paradigm as P
-from src.models.paradigm import PROBE_PATTERN, OpeningEdgeProbeParadigm
+from src.models.paradigm import PROBE_FAR_PATTERN, PROBE_PATTERN, OpeningEdgeProbeParadigm
 from tests.test_wind_delay_guard import _run
 
 ANIMALS = [f"cricket_{i:03d}" for i in range(1, 13)]
@@ -120,7 +120,60 @@ def test_panel_schema_and_registry() -> None:
     assert P.PARADIGM_REGISTRY["OpeningEdgeProbe"] is OpeningEdgeProbeParadigm
     assert schema["Execution Mode"]["choices"] == ["Kinematic", "Auto"]
     assert "Random Seed" not in schema and "Number of Repetitions" not in schema
-    assert OpeningEdgeProbeParadigm.get_available_patterns() == [PROBE_PATTERN]
+    assert OpeningEdgeProbeParadigm.get_available_patterns() == [PROBE_PATTERN, PROBE_FAR_PATTERN]
+
+
+FAR_ANGLES = {"L120_800": 17.1, "L120_2000": 6.9, "L120_3200": 4.3, "C120_800": 17.1}
+FAR_DELAYS = {
+    "W120_PROBE": 6075, "W120_FAR": 3675,
+    "L120_800": 6075, "L120_2000": 4875, "L120_3200": 3675, "C120_800": 6075,
+}
+
+
+def test_far_probe_conditions_delays_contra_and_metadata() -> None:
+    flip = {"left": "right", "right": "left"}
+    for subject in ANIMALS[:4]:
+        para = OpeningEdgeProbeParadigm(config={"Subject ID": subject, "Session Number": 1, "Total Sessions": 2})
+        sessions = [para.generate_trials(PROBE_FAR_PATTERN) for _ in range(2)]
+        assert sessions[0] != sessions[1]
+        for k, s in enumerate(sessions, 1):
+            assert len(s) == 12
+            assert Counter((t["condition"], t["screen_side"]) for t in s) == {
+                (c, side): 1 for c in FAR_DELAYS for side in ("left", "right")}
+            assert _max_run([t["screen_side"] for t in s]) <= 2
+            assert _max_run([t["condition"] for t in s]) == 1
+            for t in s:
+                is_contra = t["condition"] == "C120_800"
+                assert t["contra"] is is_contra
+                assert t["wind_dir"] == (flip[t["screen_side"]] if is_contra else t["screen_side"])
+                cmd = para.prepare_trial(t)
+                m = re.fullmatch(r"<([LR]),(\d+)>", cmd)
+                assert m[1] == t["wind_dir"][0].upper()
+                assert int(m[2]) == FAR_DELAYS[t["condition"]]
+                if t["type"] == "baseline_wind":
+                    assert para._baseline_delay == FAR_DELAYS[t["condition"]] / 1000.0
+                    assert not para.process_frame(para._baseline_delay - 0.05, t, {})[0]
+                    assert para.process_frame(para._baseline_delay + para._baseline_post + para._post_delay + 0.01, t, {})[0]
+        # independent launch of session 2 produces the exact same plan
+        s2_direct = OpeningEdgeProbeParadigm(
+            config={"Subject ID": subject, "Session Number": 2, "Total Sessions": 1}
+        ).generate_trials(PROBE_FAR_PATTERN)
+        assert s2_direct == sessions[1]
+        assert s2_direct != _animal(subject, 2)[1]
+
+    logger, items = _run(PROBE_FAR_PATTERN, **{"Paradigm Class": "OpeningEdgeProbe",
+                                               "Subject ID": "cricket_021", "Total Sessions": 2})
+    assert not [i for i in items if i.get("action") == "worker_error"], items
+    cfgs = [c.kwargs for c in logger.log_event.call_args_list if c.args[0] == "session_config"]
+    assert [c["pattern"] for c in cfgs] == [PROBE_FAR_PATTERN, PROBE_FAR_PATTERN]
+    assert [c["probe_session"] for c in cfgs] == [1, 2]
+    conds = cfgs[0]["conditions"]
+    assert set(conds) == set(FAR_DELAYS)
+    assert {c: v["wind_delay_ms"] for c, v in conds.items()} == FAR_DELAYS
+    assert {c: v["angle_deg"] for c, v in conds.items() if v["angle_deg"]} == FAR_ANGLES
+    assert {c: v["contra"] for c, v in conds.items()} == {c: (c == "C120_800") for c in FAR_DELAYS}
+    with pytest.raises(ValueError):
+        OpeningEdgeProbeParadigm(config={"Subject ID": "cricket_021", "Execution Mode": "Manual"}).generate_trials(PROBE_FAR_PATTERN)
 
 
 def _digest(x: object) -> str:
