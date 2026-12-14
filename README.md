@@ -118,7 +118,7 @@ Run every LV Grid session with Execution Mode = Kinematic, Trigger Speed 0 and T
 
 LV Grid data (`LoomingGrid`, 4 sessions per animal) goes to `D:\Data\addition\lv_supp_202612\raw\<subject_id>\session{n}\`, never to the train, freeze or all sets. After each session:
 
-1. Run `python qc_session.py --mode ex <folder with the animal's session files>` and check that it passes (`--mode orig` for the original bv/bw/looming sessions, `--mode ex2` for the opening-edge probe). Until all 4 sessions are in, a passing animal shows `animal incomplete`, which is not a failure.
+1. Run `python qc_session.py --mode ex <folder with the animal's session files>` and check that it passes (`--mode orig` for the original bv/bw/looming sessions, `--mode ex2` for the opening-edge probe, near or far). Until all 4 sessions are in, a passing animal shows `animal incomplete`, which is not a failure.
 2. Create `D:\Data\addition\lv_supp_202612\raw\<subject_id>\session<n>\` (for example `raw\cricket_007\session4\`).
 3. Copy `<subject_id>_session_<n>_events.csv` and `<subject_id>_session_<n>_kinematics.csv` from `data/` into it, unchanged.
 4. Do not delete the originals in `data/` until the copies are checked.

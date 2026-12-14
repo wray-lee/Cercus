@@ -12,18 +12,19 @@ import pandas as pd
 import pytest
 
 import qc_session
-from src.models.paradigm import LV_GRID_PATTERN, LoomingGridParadigm, LoomingParadigm
+from src.models.paradigm import (
+    LV_GRID_PATTERN,
+    LoomingGridParadigm,
+    LoomingParadigm,
+    OpeningEdgeProbeParadigm,
+    PROBE_FAR_PATTERN,
+    PROBE_PATTERN,
+)
 
-PROBE_TTC = {"L120_800": -800, "L120_583": -583, "L120_450": -450, "L120_373": -373, "L120_308": -308}
 
-
-def _probe_session(seed: int) -> list:
-    items = [(c, sd) for c in qc_session.PROBE_CONDITIONS for sd in ("left", "right")]
-    order = LoomingParadigm._constrained_order(
-        items, [lambda x: x[1], lambda x: x[0]], random.Random(seed), [2, 1])
-    return [{"type": "baseline_wind" if c == "W120_PROBE" else "looming_wind", "lv_ratio_ms": 120,
-             "target_ttc_ms": PROBE_TTC.get(c), "condition": c, "screen_side": sd, "wind_dir": sd}
-            for c, sd in order]
+def _probe_session(sess: int, pattern: str = PROBE_PATTERN, subject: str = "cricket_021") -> list:
+    para = OpeningEdgeProbeParadigm(config={"Subject ID": subject, "Session Number": sess, "Total Sessions": 1})
+    return para.generate_trials(pattern)
 
 
 def _grid(n: int = 4) -> list:
@@ -48,7 +49,7 @@ def _write(folder: Path, sess: int, trials: list, subject: str = "cricket_007",
         if tr["type"] == "looming_wind":
             delay = lead + tr["target_ttc_ms"]
         elif tr["type"] == "baseline_wind":
-            delay = qc_session.PROBE_W_DELAY_MS if tr.get("condition") == "W120_PROBE" else lead
+            delay = qc_session.PROBE_BW_DELAYS.get(tr.get("condition"), lead)
         if delay is not None and queued:
             ev.append(("wind_cmd_queued", t, gid, json.dumps({"delay_ms": delay})))
         if tr["type"] == "baseline_wind" and bw_delay_ms is not None:
@@ -119,6 +120,28 @@ def test_ex2_composition_and_order(tmp_path: Path) -> None:
     by_cond = sorted(s, key=lambda t: (t["condition"], t["screen_side"]))  # condition back-to-back
     assert "probe order: a condition back-to-back" in _fails(tmp_path, 1, by_cond, "ex2")
     assert any(f.startswith("trial_start=11") for f in _fails(tmp_path, 1, s[:11], "ex2"))
+
+
+def test_ex2_far_probe_sessions_delays_and_pattern_mix(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    s1 = _probe_session(1, PROBE_FAR_PATTERN)
+    s2 = _probe_session(2, PROBE_FAR_PATTERN)
+    _write(tmp_path, 1, s1)
+    _write(tmp_path, 2, s2)
+    assert qc_session.main(str(tmp_path), "ex2") == 0
+    out = capsys.readouterr().out
+    assert PROBE_FAR_PATTERN in out and "RESULT  PASS" in out and "12/12 wind" in out
+
+    # W120_FAR must fire at 3675 ms (not 6075 ms or 6875 ms)
+    late_far = _fails(tmp_path, 1, s1, "ex2", bw_delay_ms=6075)
+    assert any(f.startswith("pure-wind onset median error +1200 ms") for f in late_far), late_far
+
+    # mixing near-probe and far-probe sessions for one animal fails at animal level
+    mix_dir = tmp_path / "mix"
+    mix_dir.mkdir()
+    _write(mix_dir, 1, _probe_session(1, PROBE_PATTERN))
+    _write(mix_dir, 2, s2)
+    assert qc_session.main(str(mix_dir), "ex2") == 1
+    assert "probe sessions mix patterns" in capsys.readouterr().out
 
 
 # ── mode mismatch ────────────────────────────────────────────────────────────

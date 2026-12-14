@@ -4,7 +4,7 @@ Usage: python qc_session.py --mode {orig,ex,ex2} <folder with one animal's sessi
 
   orig  original experiment: 2 sessions x 18 trials, one of bv / bw / a single-SOA looming_wind
   ex    supplement l/v grid: 4 sessions, 20/12/12/24 (S1 opens with Pre-V120 L + R)
-  ex2   opening-edge probe: 2 sessions (a 3rd allowed) x 12 trials, 6 conditions x L/R once
+  ex2   opening-edge probe (near or far): 2 sessions (a 3rd allowed) x 12 trials, 6 conditions x L/R once
 
 Checks per session: event completeness, trial composition, wind delivery and
 timing (looming and pure-wind trials), Arduino telemetry, all three kinematics
@@ -34,15 +34,22 @@ from src.models.paradigm import (
     LV_GRID_S4_CONDITIONS,
     LV_GRID_SESSION_SIZES,
     LoomingParadigm,
+    PROBE_CONDITIONS,
+    PROBE_FAR_CONDITIONS,
+    PROBE_FAR_PATTERN,
+    PROBE_PATTERN,
+    PROBE_W_DELAY_MS,
 )
 
 EXPECTED_TRIALS = 18
 MODES = ("orig", "ex", "ex2")
-# ex2 opening-edge probe, copied from feat/opening-edge-probe@8e75841 (PROBE_*): main's src/ stays untouched.
-# ponytail: local copy; import from src.models.paradigm once the probe branch is merged.
-PROBE_PATTERN = "Opening-Edge Probe (l/v 120, 12 trials per session)"
-PROBE_W_DELAY_MS = 6075  # W120_PROBE wind, aligned with L120_800 (not the 6875 ms l/v 120 lead)
-PROBE_CONDITIONS = ("W120_PROBE", "L120_800", "L120_583", "L120_450", "L120_373", "L120_308")
+PROBE_SPECS = {PROBE_PATTERN: PROBE_CONDITIONS, PROBE_FAR_PATTERN: PROBE_FAR_CONDITIONS}
+PROBE_BW_DELAYS = {
+    c: int(v.get("wind_delay_ms", PROBE_W_DELAY_MS))
+    for table in PROBE_SPECS.values()
+    for c, v in table.items()
+    if v["type"] == "baseline_wind"
+}
 PROBE_MAX_SESSIONS = 3  # 2 by default, a 3rd allowed
 SESSIONS_NEEDED = {"orig": 2, "ex": len(LV_GRID_SESSION_SIZES), "ex2": 2}
 ONSET_TOL_MS = 60.0
@@ -81,10 +88,27 @@ def _lead_ms(lv_ms: int) -> int:
     return int(round(LoomingParadigm._collision_time_s(lv_ms / 1000.0, 2.0) * 1000))
 
 
+def _probe_spec(ev: pd.DataFrame, seen: set) -> tuple[str, dict]:
+    """Resolve which OpeningEdgeProbe pattern (near vs far) a session belongs to."""
+    cfg_pat = (
+        ev.loc[ev.event_name == "session_config", "details"]
+        .fillna("")
+        .str.extract(r'"pattern": "([^"]+)"')[0]
+        .dropna()
+    )
+    if len(cfg_pat) and cfg_pat.iloc[0] in PROBE_SPECS:
+        pat = cfg_pat.iloc[0]
+        return pat, PROBE_SPECS[pat]
+    if seen & (set(PROBE_FAR_CONDITIONS) - set(PROBE_CONDITIONS)):
+        return PROBE_FAR_PATTERN, PROBE_FAR_CONDITIONS
+    return PROBE_PATTERN, PROBE_CONDITIONS
+
+
 def _mode_mismatch(mode: str, seen: set) -> str | None:
     if mode == "orig" and seen:
         return f"mode mismatch: --mode orig expects unlabelled trials, found conditions {sorted(seen)}"
-    pool = {"ex": set(LV_GRID_ALL_CONDITIONS), "ex2": set(PROBE_CONDITIONS)}.get(mode)
+    pool = {"ex": set(LV_GRID_ALL_CONDITIONS),
+            "ex2": set(PROBE_CONDITIONS) | set(PROBE_FAR_CONDITIONS)}.get(mode)
     if pool is not None and not seen:
         return f"mode mismatch: --mode {mode} expects condition labels, found unlabelled (orig) trials"
     if pool is not None and not seen <= pool:
@@ -153,11 +177,12 @@ def check_session(ev_path: str, kin_path: str,
             fails.append(f"grid session number {sess_no} not in 1-{len(LV_GRID_SESSION_SIZES)}")
             expected_n = n
     elif mode == "ex2":
-        info["pattern"], info["session_no"], expected_n = PROBE_PATTERN, sess_no, 12
+        pat, cond_map = _probe_spec(ev, seen)
+        info["pattern"], info["session_no"], expected_n = pat, sess_no, 12
         info["cells"] = sorted(zip(conds, sides))
         if not 1 <= sess_no <= PROBE_MAX_SESSIONS:
             fails.append(f"probe session number {sess_no} not in 1-{PROBE_MAX_SESSIONS}")
-        want = {(c, sd): 1 for c in PROBE_CONDITIONS for sd in ("left", "right")}
+        want = {(c, sd): 1 for c in cond_map for sd in ("left", "right")}
         if n == expected_n and Counter(info["cells"]) != want:
             fails.append(f"probe session {sess_no} cells {dict(Counter(info['cells']))} "
                          "(expected each of the 6 conditions once per side)")
@@ -244,7 +269,7 @@ def check_session(ev_path: str, kin_path: str,
                 continue
             bw_onsets.append((sys_t[idx[0]] - float(r.timestamp)) * 1000.0)
             durs_detail.append((tid, (sys_t[idx[-1]] - sys_t[idx[0]]) * 1000.0))
-            nom = (PROBE_W_DELAY_MS if cond == "W120_PROBE"
+            nom = (PROBE_BW_DELAYS[cond] if cond in PROBE_BW_DELAYS
                    else _lead_ms(int(lv)) if isinstance(lv, str) else queued.get(tid))
             if nom is not None:  # orig bw logs no l/v, and older files have no wind_cmd_queued
                 bw_noms.add(nom)
@@ -477,8 +502,12 @@ def _animal_level(mode: str, infos: list[dict]) -> tuple[bool, str | None]:
     problems = []
     if len(nos) > top:
         problems.append(f"{len(nos)} sessions found, an animal has at most {top}")
-    if mode == "ex2" and len(set(nos)) != len(nos):
-        problems.append(f"probe session numbers repeated: {nos}")
+    if mode == "ex2":
+        if len(set(nos)) != len(nos):
+            problems.append(f"probe session numbers repeated: {nos}")
+        pats = sorted({i["pattern"] for i in infos if i.get("pattern")})
+        if len(pats) > 1:
+            problems.append(f"probe sessions mix patterns: {pats}")
     for msg in problems:
         print("      " + paint(f"❌   {msg}", RED))
     return bool(problems), None
