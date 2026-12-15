@@ -97,11 +97,11 @@ The dashboard defaults to the **first key** in this dictionary. Move your most-u
 
 ### Change global default parameters (Subject ID, Resolution, ITI/ISI, etc.)
 
-Default values are set in `src/ui/components/config_panel.py`. Edit the `value=` argument of the corresponding `ui.input()` or `ui.number()` widget.
+Default values of the fixed fields are set in `src/ui/components/config_panel.py`. Edit the `value=` argument of the corresponding `ui.input()` or `ui.number()` widget. Session Start and Total Sessions are not fixed fields: each paradigm declares them (see below).
 
 ### Change paradigm-specific parameters (contrast, spatial frequency, speed, etc.)
 
-Open `src/models/paradigm.py` and find the target paradigm class. Inside that class, locate the `get_parameter_schema(cls)` method. Each parameter is a dictionary entry — change the `"default"` value.
+Open `src/models/paradigm.py` and find the target paradigm class. Inside that class, locate the `get_parameter_schema(cls)` method. Each parameter is a dictionary entry — change the `"default"` value. Session Start and Total Sessions are declared per paradigm in `get_session_schema(cls)` (LV Grid fixes them to its 4 sessions).
 
 ## 6. Data Output
 

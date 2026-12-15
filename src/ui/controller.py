@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from src.models.paradigm import PARADIGM_REGISTRY
+from src.models.paradigm import PARADIGM_REGISTRY, BaseParadigm
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,8 @@ def _coerce_params(
         default = meta.get("default", 0)
         def_val = 0.0 if default is None else default
         try:
+            if isinstance(val, bool):  # same policy as _safe_int: a bool is not a number
+                raise TypeError
             num = float(val)
             if math.isnan(num) or math.isinf(num):
                 num = float(def_val)
@@ -121,7 +123,7 @@ class ExperimentController:
         """Build experiment config dict from flat form values.
 
         ``form`` keys:
-            paradigm, pattern, subject_id, session_start, session_total,
+            paradigm, pattern, subject_id,
             iti_range, isi_range, serial_port, screen_id, debug,
             viewing_distance_cm, screen_width_cm, resolution,
             paradigm_params (optional dict of raw widget values, coerced here).
@@ -138,7 +140,8 @@ class ExperimentController:
         os.makedirs(out_dir, exist_ok=True)
 
         p_cls = PARADIGM_REGISTRY.get(form.get("paradigm"))
-        schema = p_cls.get_full_schema() if p_cls else {}
+        # Unknown paradigm: still coerce the session range the worker needs.
+        schema = p_cls.get_full_schema() if p_cls else BaseParadigm.get_session_schema()
         paradigm_params = _coerce_params(
             dict(form.get("paradigm_params", {})), schema
         )
@@ -150,16 +153,8 @@ class ExperimentController:
         screen_w_px = _safe_int(res_parts[0], 3840) if len(res_parts) >= 1 else 3840
         screen_h_px = _safe_int(res_parts[1], 1080) if len(res_parts) >= 2 else 1080
 
-        total_sessions = (
-            -1
-            if exec_mode == "Manual"
-            else _safe_int(str(form.get("session_total", "2")), 2)
-        )
-
         cfg: Dict[str, Any] = {
             "Subject ID": str(form.get("subject_id", "")).strip() or "cricket_001",
-            "Session Number": _safe_int(str(form.get("session_start", "1")), 1),
-            "Total Sessions": total_sessions,
             "ITI Range (sec)": str(form.get("iti_range", "60-90")).strip() or "60-90",
             "ISI Range (sec)": str(form.get("isi_range", "300-300")).strip() or "300-300",
             "Experiment Pattern": form.get("pattern", "Left-Right"),
@@ -192,6 +187,17 @@ class ExperimentController:
                 form.get("paradigm"), clash,
             )
         cfg.update(paradigm_params)
+        # Session range comes from the paradigm schema: absent keys take its
+        # defaults, and a Session Number max (the plan's last session) caps the
+        # range, so resuming at k with the default Total runs k..last instead of
+        # failing in the worker. Manual mode is unbounded.
+        for key in ("Session Number", "Total Sessions"):
+            cfg.setdefault(key, schema[key]["default"])
+        last = schema["Session Number"].get("max")
+        if last is not None:
+            cfg["Total Sessions"] = max(1, min(cfg["Total Sessions"], last - cfg["Session Number"] + 1))
+        if exec_mode == "Manual":
+            cfg["Total Sessions"] = -1
 
         return cfg
 

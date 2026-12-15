@@ -155,6 +155,16 @@ def test_unsatisfiable_session_ranges_raise(cfg: dict) -> None:
         LoomingGridParadigm(config=cfg).generate_trials(LV_GRID_PATTERN)
 
 
+def test_resume_range_runs_exactly_the_remaining_sessions() -> None:
+    # resuming at session k with Total = 5 - k runs exactly sessions k..4; Total = 4 from k=3 is refused
+    full = _animal("cricket_007", 4)
+    para = LoomingGridParadigm(config={"Subject ID": "cricket_007", "Session Number": 3, "Total Sessions": 2})
+    assert [para.generate_trials(LV_GRID_PATTERN) for _ in range(2)] == full[2:]
+    with pytest.raises(ValueError, match="outside sessions 1-4"):
+        LoomingGridParadigm(config={"Subject ID": "cricket_007", "Session Number": 3,
+                                    "Total Sessions": 4}).generate_trials(LV_GRID_PATTERN)
+
+
 def test_missing_lv_is_an_error_not_120() -> None:
     para = LoomingGridParadigm(config={"Subject ID": "cricket_001", "Total Sessions": 3})
     for t in _animal("cricket_001")[0]:

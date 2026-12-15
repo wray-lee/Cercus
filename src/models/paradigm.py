@@ -140,15 +140,27 @@ class BaseParadigm(ABC):
         }
 
     @classmethod
+    def get_session_schema(cls) -> Dict[str, Dict[str, Any]]:
+        """Session range of a launch: first session and how many to run from it.
+
+        The paradigm owns its session count, so a paradigm with a fixed-size
+        plan overrides this (default and max) instead of the dashboard knowing it.
+        """
+        return {
+            "Session Number": {"type": "int", "default": 1, "min": 1, "label": "Session Start"},
+            "Total Sessions": {"type": "int", "default": 2, "min": 1, "label": "Total Sessions"},
+        }
+
+    @classmethod
     def get_full_schema(cls) -> Dict[str, Dict[str, Any]]:
         """Single entry point for UI form generation and config coercion.
 
-        Paradigm-declared params first, trigger channels appended after, so
-        Execution Mode (the gate) renders above the rows it controls. A
-        paradigm that declares a key of the same name WINS — one widget, its
-        default.
+        Session range first, then paradigm-declared params, trigger channels
+        appended last, so Execution Mode (the gate) renders above the rows it
+        controls. A paradigm that declares a key of the same name WINS — one
+        widget, its default.
         """
-        merged: Dict[str, Dict[str, Any]] = dict(cls.get_parameter_schema())
+        merged: Dict[str, Dict[str, Any]] = {**cls.get_session_schema(), **cls.get_parameter_schema()}
         for k, v in cls.get_kinematic_trigger_schema().items():
             if k not in merged:
                 merged[k] = v
@@ -870,13 +882,22 @@ class LoomingGridParadigm(LoomingParadigm):
         self._session_meta: Dict[str, Any] = {}
 
     @classmethod
+    def get_session_schema(cls) -> Dict[str, Dict[str, Any]]:
+        n = len(LV_GRID_SESSION_SIZES)
+        schema = super().get_session_schema()
+        schema["Session Number"]["max"] = n
+        schema["Total Sessions"].update(default=n, max=n)
+        return schema
+
+    @classmethod
     def get_parameter_schema(cls) -> Dict[str, Dict[str, Any]]:
         schema = super().get_parameter_schema()
         schema["Execution Mode"]["choices"] = ["Kinematic", "Auto"]
         del schema["Number of Repetitions"], schema["Random Seed"]
         schema["note"]["label"] = (
-            "4 sessions per animal (20/12/12/24). Set Total Sessions and use one Subject ID "
-            "ending in the animal number (e.g. cricket_007) for all of them.")
+            "4 sessions per animal (20/12/12/24). Use one Subject ID ending in the animal number "
+            "(e.g. cricket_007) for all of them. To resume, set Session Start = k: Total Sessions "
+            "is capped so the run ends at session 4.")
         return schema
 
     def generate_trials(self, pattern_key: str) -> List[Dict[str, Any]]:

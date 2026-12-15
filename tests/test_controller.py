@@ -16,8 +16,6 @@ def _base_form() -> dict:
         "paradigm": "SingleLooming",
         "pattern": "Left-Right",
         "subject_id": "cricket_test_001",
-        "session_start": "1",
-        "session_total": "5",
         "iti_range": "60-90",
         "isi_range": "300-300",
         "serial_port": "mock",
@@ -74,10 +72,41 @@ def test_build_config_manual_mode_sets_total_minus_one() -> None:
 
 def test_build_config_auto_mode_uses_session_total() -> None:
     form = _base_form()
-    form["session_total"] = "10"
-    form["paradigm_params"] = {"Execution Mode": "Auto"}
+    form["paradigm_params"] = {"Execution Mode": "Auto", "Total Sessions": 10}
     cfg = ExperimentController.build_config(form)
     assert cfg["Total Sessions"] == 10
+
+
+def test_build_config_session_range_defaults_without_params() -> None:
+    cfg = ExperimentController.build_config(_base_form())
+    assert (cfg["Session Number"], cfg["Total Sessions"]) == (1, 2)
+
+
+def test_session_range_is_declared_by_the_paradigm_schema() -> None:
+    from src.models.paradigm import LoomingGridParadigm, OpeningEdgeProbeParadigm, PARADIGM_REGISTRY
+    for cls in PARADIGM_REGISTRY.values():  # every paradigm exposes it, paradigm-declared keys win
+        assert {"Session Number", "Total Sessions"} <= set(cls.get_full_schema())
+    grid = LoomingGridParadigm.get_full_schema()
+    assert (grid["Total Sessions"]["default"], grid["Total Sessions"]["max"], grid["Session Number"]["max"]) == (4, 4, 4)
+    assert OpeningEdgeProbeParadigm.get_full_schema()["Total Sessions"]["default"] == 2
+    grid_cfg = lambda params: ExperimentController.build_config(
+        {**_base_form(), "paradigm": "LoomingGrid", "paradigm_params": params})
+    # absent keys take the paradigm's declared defaults, not the base 1/2
+    assert (lambda c: (c["Session Number"], c["Total Sessions"]))(grid_cfg({})) == (1, 4)
+    # resume at 3 with the default Total 4 (or any larger Total) runs sessions 3..4
+    for params in ({"Session Number": 3.0, "Total Sessions": 9}, {"Session Number": 3, "Total Sessions": 4}):
+        c = grid_cfg(params)
+        assert (c["Session Number"], c["Total Sessions"]) == (3, 2)
+    c = grid_cfg({"Session Number": 4})
+    assert (c["Session Number"], c["Total Sessions"]) == (4, 1)
+
+
+def test_build_config_session_range_coerced_for_unknown_paradigm_and_bools() -> None:
+    cfg = ExperimentController.build_config(
+        {**_base_form(), "paradigm": "Nope", "paradigm_params": {"Session Number": None, "Total Sessions": "7"}})
+    assert (cfg["Session Number"], cfg["Total Sessions"]) == (1, 7)
+    cfg = ExperimentController.build_config({**_base_form(), "paradigm_params": {"Total Sessions": True}})
+    assert cfg["Total Sessions"] == 2  # a bool is not a number: schema default
 
 
 def test_build_config_merges_paradigm_params() -> None:
@@ -95,7 +124,7 @@ def test_build_config_output_dir_exists() -> None:
 
 def test_build_config_safe_int_fallback() -> None:
     form = _base_form()
-    form["session_start"] = "not_a_number"
+    form["paradigm_params"] = {"Session Number": "not_a_number"}
     cfg = ExperimentController.build_config(form)
     assert cfg["Session Number"] == 1  # default fallback
 

@@ -38,8 +38,6 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
 
         # Two-column grid for compact layout
         with ui.element('div').classes('grid grid-cols-2 gap-1 w-full'):
-            session_start = ui.number('Session Start', value=1, min=1, step=1).props('dense outlined')
-            session_total = ui.number('Total Sessions', value=2, min=1, step=1).props('dense outlined')
             iti_input = ui.input('ITI (sec)', value='60-90').props('dense outlined')
             isi_input = ui.input('ISI (sec)', value='300-300').props('dense outlined')
 
@@ -73,8 +71,7 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
     # Store references
     _refs = {
         'subject': subject_input, 'paradigm': paradigm_select,
-        'pattern': pattern_select, 'session_start': session_start,
-        'session_total': session_total, 'iti': iti_input, 'isi': isi_input,
+        'pattern': pattern_select, 'iti': iti_input, 'isi': isi_input,
         'serial': serial_input, 'screen_id': screen_id, 'resolution': resolution_input,
         'view_dist': view_dist, 'screen_w': screen_w, 'debug': debug_switch,
         'param_container': param_container, 'param_widgets': {},
@@ -107,13 +104,14 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
         if p_type == 'bool':
             return ui.switch(label, value=bool(value)).props('dense')
         if p_type in ('int', 'float'):
-            cast = int if p_type == 'int' else float
+            # int rounds like the controller's _coerce_params, so a rebuild can't change the value
+            cast = (lambda v: int(round(float(v)))) if p_type == 'int' else float
             try:
                 num = cast(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 num = cast(meta.get('default', 0))
             return ui.number(
-                label, value=num, min=lo, max=hi,
+                label, value=num, min=lo, max=hi, step=1 if p_type == 'int' else None,
             ).props('dense outlined').classes('w-full')
         if p_type == 'filepath':
             with ui.row().classes('w-full items-center gap-1'):
@@ -238,8 +236,6 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
             'paradigm': paradigm_select.value,
             'pattern': pattern_select.value,
             'subject_id': subject_input.value,
-            'session_start': str(int(session_start.value)) if session_start.value else '1',
-            'session_total': str(int(session_total.value)) if session_total.value else '2',
             'iti_range': iti_input.value,
             'isi_range': isi_input.value,
             'serial_port': serial_input.value,

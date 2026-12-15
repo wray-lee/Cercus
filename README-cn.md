@@ -82,11 +82,11 @@ python main.py
 
 ### 修改全局默认参数（被试ID、分辨率、ITI/ISI 等）
 
-默认值在 `src/ui/components/config_panel.py` 中设置。编辑对应 `ui.input()` 或 `ui.number()` 控件的 `value=` 参数。
+固定字段的默认值在 `src/ui/components/config_panel.py` 中设置。编辑对应 `ui.input()` 或 `ui.number()` 控件的 `value=` 参数。Session Start 与 Total Sessions 不属于固定字段，由各范式声明（见下文）。
 
 ### 修改范式专属参数（对比度、空间频率、运动速度等）
 
-打开 `src/models/paradigm.py`，找到目标范式类，定位其 `get_parameter_schema(cls)` 方法，修改 `"default"` 值。
+打开 `src/models/paradigm.py`，找到目标范式类，定位其 `get_parameter_schema(cls)` 方法，修改 `"default"` 值。Session Start 与 Total Sessions 由各范式的 `get_session_schema(cls)` 声明（LV Grid 固定为其 4 个 session）。
 
 ## 6. 数据产出规范
 
