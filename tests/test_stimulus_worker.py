@@ -298,10 +298,13 @@ def test_worker_run_full_execution() -> None:
 
         # Collect emitted telemetry actions
         actions = []
+        verdicts = []
         errors = []
         while not tel_q.empty():
             item = tel_q.get_nowait()
             actions.append(item.get("action"))
+            if item.get("action") == "trial_verdict":
+                verdicts.append(item)
             if "error" in item:
                 errors.append(item["error"])
 
@@ -310,6 +313,8 @@ def test_worker_run_full_execution() -> None:
 
         assert "worker_done" in actions
         assert "trial_verdict" in actions
+        assert all(isinstance(v.get("session_num"), int) and v["session_num"] >= 1 for v in verdicts), verdicts
+        assert all(isinstance(v.get("condition"), str) and v["condition"] for v in verdicts), verdicts
         assert mock_renderer.close.called
         assert mock_logger.shutdown.called
 

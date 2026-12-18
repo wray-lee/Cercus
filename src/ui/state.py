@@ -6,6 +6,21 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 
+def _parse_positive_session(raw: Any) -> Optional[int]:
+    """Parse a positive 1-based session integer; return None for 0, idle, or invalid."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        n = int(raw)
+    except (ValueError, TypeError):
+        return None
+    return n if n >= 1 else None
+
+
+def _empty_counts() -> Dict[str, int]:
+    return {"escape": 0, "startle": 0, "no_response": 0}
+
+
 class AppState:
     """Centralized reactive state for dashboard and monitor pages."""
 
@@ -13,10 +28,15 @@ class AppState:
     TRAIL_MAX_POINTS = 1000
 
     def __init__(self) -> None:
+        self._run_id: int = 0
+        self._verdict_version: int = 0
         self.reset()
 
     def reset(self) -> None:
-        """Reset all state to idle defaults."""
+        """Reset all state to idle defaults and start a new Run epoch."""
+        self._run_id += 1
+        self._verdict_version += 1
+
         # Live telemetry
         self.phase: str = "IDLE"
         self.ui_color: str = "gray"
@@ -44,10 +64,12 @@ class AppState:
         # Twin preview
         self.ui_twin: Optional[dict] = None
 
-        # Verdicts
+        # Run-scoped Verdicts (retained across sessions within a Run; cleared on reset)
+        self.active_session: Optional[int] = None
+        self._verdicts_by_session: Dict[int, List[dict]] = {}
+        self._verdict_counts_by_session: Dict[int, Dict[str, int]] = {}
         self.verdict_history: List[dict] = []
-        self.verdict_counts: dict = {"escape": 0, "startle": 0, "no_response": 0}
-        self._verdict_last_session: Any = None
+        self.verdict_counts: Dict[str, int] = _empty_counts()
 
         # Config snapshot (for monitor display)
         self.config_snapshot: dict = {}
@@ -68,6 +90,40 @@ class AppState:
     def is_aborting(self) -> bool:
         """True between STOP being pressed and the worker actually dying."""
         return self._aborting
+
+    @property
+    def run_id(self) -> int:
+        """Monotonic counter incremented on every Run reset."""
+        return self._run_id
+
+    @property
+    def verdict_version(self) -> int:
+        """Monotonic counter incremented whenever Run verdict archive changes."""
+        return self._verdict_version
+
+    @property
+    def verdict_sessions(self) -> List[int]:
+        """Sorted list of positive session numbers recorded in the current Run."""
+        return sorted(self._verdicts_by_session.keys())
+
+    def get_verdicts(self, session: Any = None) -> List[dict]:
+        """Return verdicts for a single session integer, or Run-wide when None/'all'."""
+        if session is None or session == "all":
+            return list(self.verdict_history)
+        sess = _parse_positive_session(session)
+        if sess is None:
+            return []
+        return list(self._verdicts_by_session.get(sess, []))
+
+    def get_verdict_counts(self, session: Any = None) -> Dict[str, int]:
+        """Return response counts for a single session integer, or Run-wide when None/'all'."""
+        if session is None or session == "all":
+            return dict(self.verdict_counts)
+        sess = _parse_positive_session(session)
+        if sess is None:
+            return _empty_counts()
+        counts = self._verdict_counts_by_session.get(sess)
+        return dict(counts) if counts is not None else _empty_counts()
 
     # ------------------------------------------------------------------
     # Event application
@@ -113,12 +169,14 @@ class AppState:
         ui_metrics = data.get("ui_metrics") or {}
         self.hardware_metrics = ui_metrics
 
-        # Session change clears verdicts
-        sess = data.get("session_num")
-        if sess is not None and sess != self._verdict_last_session:
-            self._verdict_last_session = sess
-            self.verdict_history.clear()
-            self.verdict_counts = {"escape": 0, "startle": 0, "no_response": 0}
+        # Register positive session bucket without wiping earlier sessions in this Run
+        sess = _parse_positive_session(data.get("session_num"))
+        if sess is not None:
+            self.active_session = sess
+            if sess not in self._verdicts_by_session:
+                self._verdicts_by_session[sess] = []
+                self._verdict_counts_by_session[sess] = _empty_counts()
+                self._verdict_version += 1
 
         # Trajectory
         self._update_trajectory(data.get("phase", ""), ui_metrics)
@@ -199,7 +257,23 @@ class AppState:
         self.trail_angle = 0.0
 
     def _append_verdict(self, vd: dict):
-        self.verdict_history.append(vd)
-        resp = vd.get("response", "no_response")
+        sess = _parse_positive_session(vd.get("session_num"))
+        if sess is None:
+            sess = self.active_session if self.active_session is not None else 1
+        if sess not in self._verdicts_by_session:
+            self._verdicts_by_session[sess] = []
+            self._verdict_counts_by_session[sess] = _empty_counts()
+
+        entry = dict(vd)
+        entry["session_num"] = sess
+        raw_cond = entry.get("condition")
+        entry["condition"] = str(raw_cond).strip() if raw_cond is not None and str(raw_cond).strip() else "—"
+
+        self._verdicts_by_session[sess].append(entry)
+        self.verdict_history.append(entry)
+        resp = entry.get("response", "no_response")
         if resp in self.verdict_counts:
             self.verdict_counts[resp] += 1
+        if resp in self._verdict_counts_by_session[sess]:
+            self._verdict_counts_by_session[sess][resp] += 1
+        self._verdict_version += 1

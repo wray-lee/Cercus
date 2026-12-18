@@ -19,7 +19,7 @@ def twin_preview_canvas() -> ui.element:
     ui.add_body_html(f'<script>{_JS_TEXT}</script>')
 
     container = ui.element('div').classes('w-full').style(
-        'background: #000; border-radius: 6px; overflow: hidden; '
+        'background: var(--canvas-bg); border-radius: 6px; overflow: hidden; '
         'aspect-ratio: 8/3; min-height: 60px;'
     )
     canvas_id = f'twin-{id(container)}'
@@ -32,7 +32,13 @@ def twin_preview_canvas() -> ui.element:
     return container
 
 
+_UNSET = object()
+
+
 async def update_twin(container: Any, twin_data: Any) -> None:
-    """Push new twin data to the canvas."""
-    data = {'canvasId': container._twin_canvas_id, 'twin': twin_data}
-    await ui.run_javascript(f'window.cercusTwin && window.cercusTwin({json.dumps(data)})')
+    """Push new twin data to the canvas, skipping unchanged payloads."""
+    payload = json.dumps({'canvasId': container._twin_canvas_id, 'twin': twin_data}, sort_keys=True)
+    if getattr(container, '_last_twin_payload', _UNSET) == payload:
+        return
+    await ui.run_javascript(f'window.cercusTwin && window.cercusTwin({payload})')
+    container._last_twin_payload = payload

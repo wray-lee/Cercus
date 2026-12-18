@@ -1,10 +1,37 @@
 """Shared status strip + tick loop — used by both dashboard and monitor."""
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 from nicegui import ui
 
 from src.ui.components.common import (
     fmt_val, update_worker_badge, update_status_label, COLOR_HEX,
 )
+
+
+def _parse_int(raw: Any) -> Optional[int]:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        return int(raw)
+    except (ValueError, TypeError):
+        return None
+
+
+def compute_session_progress(session_num: Any, config_snapshot: Any) -> Tuple[str, float]:
+    """Compute (label, fraction) for the session ring, accounting for resumed runs."""
+    sess = _parse_int(session_num)
+    if sess is None or sess < 1:
+        return ('session —', 0.0)
+    cfg = config_snapshot or {}
+    total = _parse_int(cfg.get('Total Sessions'))
+    if total is None or total <= 0:
+        return (f'S{sess}', 0.0)
+    start = _parse_int(cfg.get('Session Number'))
+    if start is None or start < 1:
+        start = 1
+    step = max(1, sess - start + 1)
+    pct = min(1.0, max(0.0, step / total))
+    label = f'S{sess} / {total}' if start == 1 else f'S{sess} ({step}/{total})'
+    return (label, pct)
 
 
 # ── SVG progress ring ──
@@ -46,7 +73,7 @@ def build_status_strip(*, show_subject: bool = False) -> Dict[str, Any]:
         If True, include Subject ID and Pattern labels (dashboard only).
     """
     widgets = {}
-    with ui.row().classes('w-full items-center gap-3 status-strip'):
+    with ui.row().classes('w-full items-center gap-3 status-strip flex-wrap'):
         widgets['live_badge'] = ui.label('IDLE').classes(
             'mono text-[9px] font-bold px-1.5 py-0.5 rounded'
         ).style('background: var(--border); color: var(--text-muted);')
@@ -82,8 +109,10 @@ def build_status_strip(*, show_subject: bool = False) -> Dict[str, Any]:
             widgets['trial_bar'] = ui.html('').style('height: 4px; min-width: 60px;')
 
         widgets['worker_badge'] = ui.label('IDLE').classes(
-            'mono text-[9px] font-bold px-2 py-0.5 rounded-full'
-        ).style('background: var(--border); color: var(--text-muted);')
+            'mono text-[9px] font-bold px-2 py-0.5 rounded-full tone-muted'
+        )
+
+        widgets['calib_slot'] = ui.row().classes('items-center gap-0')
 
         widgets['status_label'] = ui.label('Ready').classes(
             'text-[10px] ml-auto'
@@ -135,7 +164,7 @@ def create_tick(
         raw_color = state.ui_color or 'gray'
         if _cache.get('color') != raw_color:
             _cache['color'] = raw_color
-            dot_color = raw_color if raw_color.startswith('#') else COLOR_HEX.get(raw_color, '#807D75')
+            dot_color = raw_color if raw_color.startswith('#') else COLOR_HEX.get(raw_color, 'var(--text-muted)')
             is_active = raw_color not in ('gray', None, '')
             active_cls = ' active' if is_active else ''
             w['phase_dot'].content = (
@@ -160,17 +189,13 @@ def create_tick(
                 _cache['patt'] = patt
                 w['pattern_label'].text = patt
 
-        # Session ring
-        sess_key = state.session_num
+        # Session ring (resume-aware: cache on session + run range)
+        cfg = state.config_snapshot or {}
+        sess_key = (state.session_num, cfg.get('Session Number'), cfg.get('Total Sessions'))
         if _cache.get('sess') != sess_key:
             _cache['sess'] = sess_key
-            w['sess_label'].text = f'session {sess_key}'
-            cfg = state.config_snapshot
-            total_sess = cfg.get('Total Sessions', 0) if cfg else 0
-            try:
-                pct = min(1.0, int(sess_key) / int(total_sess)) if int(total_sess) > 0 else 0
-            except (ValueError, TypeError):
-                pct = 0
+            sess_label, pct = compute_session_progress(state.session_num, cfg)
+            w['sess_label'].text = sess_label
             w['sess_ring'].content = _make_progress_ring(pct)
 
         # Trial bar

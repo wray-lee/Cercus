@@ -7,7 +7,7 @@ from src.ui.components.trajectory import trajectory_canvas
 from src.ui.components.twin_preview import twin_preview_canvas, update_twin
 from src.ui.components.verdict_table import verdict_table
 from src.ui.components.hw_status import hw_status_panel
-from src.ui.components.calibration import calibration_display
+from src.ui.components.calibration import calibration_drawer
 from src.ui.components.status_strip import build_status_strip, create_tick
 
 
@@ -16,49 +16,51 @@ def build_monitor(state: AppState, controller: ExperimentController) -> None:
     from src.ui.theme import apply_theme
     apply_theme()
 
-    with ui.column().classes('w-full p-4 gap-3').style('min-height: 100vh;'):
-        # ── Header + shared status strip ──
-        ui.label('Cercus Monitor').classes('text-sm font-bold mb-1').style('color: var(--accent);')
+    with ui.column().classes('w-full p-3 gap-2 flex-nowrap workspace-container').style(
+        'min-height: 100dvh; min-width: 0;'
+    ):
+        # ── Header + shared status strip + collapsible calibration drawer ──
+        with ui.row().classes('w-full items-center gap-2'):
+            ui.label('Cercus Monitor').classes('text-sm font-bold').style('color: var(--accent);')
+            ui.label('READ-ONLY').classes(
+                'mono text-[9px] font-bold px-1.5 py-0.5 rounded-full tone-muted'
+            )
         strip = build_status_strip(show_subject=False)
+        calib_card = calibration_drawer(controller, strip['calib_slot'], show_status_line=True)
 
-        # ── Main grid: 2×2 on wide screens, stacks on narrow ──
-        with ui.element('div').classes('w-full').style(
-            'display: grid; gap: 12px; '
-            'grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));'
-        ):
-            # Stimulus Preview
-            with ui.card().classes('flex flex-col'):
-                ui.label('Stimulus Preview').classes('sec-title mb-1')
+        # ── Visuals + Hardware grid (Stimulus+Hardware | Trajectory on >=760px) ──
+        with ui.element('div').classes('workspace-grid'):
+            with ui.card().classes('w-full flex flex-col workspace-stim telemetry-card'):
+                with ui.row().classes('items-center gap-1.5 mb-1'):
+                    ui.icon('monitor').classes('text-[14px]').style('color: var(--text-muted);')
+                    ui.label('Stimulus Preview').classes('sec-title')
                 twin_container = twin_preview_canvas()
 
-            # Trajectory + Kinematic
-            with ui.card().classes('flex flex-col'):
-                ui.label('Trajectory').classes('sec-title mb-1')
+            with ui.card().classes('w-full flex flex-col workspace-traj telemetry-card'):
+                with ui.row().classes('items-center gap-1.5 mb-1'):
+                    ui.icon('route').classes('text-[14px]').style('color: var(--text-muted);')
+                    ui.label('Trajectory').classes('sec-title')
                 traj_container = trajectory_canvas(state)
                 with ui.row().classes('w-full gap-2 justify-center mt-1'):
                     kin_angle = ui.label('θ: —').classes('mono text-[10px] font-semibold').style('color: var(--accent);')
                     kin_turn = ui.label('ω: —').classes('mono text-[10px] font-semibold').style('color: var(--ok);')
                     kin_disp = ui.label('D: —').classes('mono text-[10px] font-semibold').style('color: var(--warn);')
 
-            # Hardware
             hw = hw_status_panel(state)
+            hw.classes('workspace-hw telemetry-card')
 
-            # Calibration
-            calib_card = calibration_display(controller)
+        # ── Full-width Verdicts stage ──
+        verd = verdict_table(state)
+        verd.classes('w-full telemetry-card')
 
-        # ── Bottom: Config + Verdicts side by side ──
-        with ui.row().classes('w-full gap-3').style('flex-wrap: wrap; min-width: 0;'):
-            # Config snapshot (responsive grid: 2 cols on mobile, 3-4 on desktop)
-            with ui.card().style('flex: 1 1 400px; min-width: 0;'):
-                ui.label('Configuration').classes('sec-title mb-1')
-                config_grid = ui.element('div').style(
-                    'display: grid; gap: 8px; font-size: 11px; '
-                    'grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));'
-                )
-
-            # Verdict table
-            verd = verdict_table(state)
-            verd.style('flex: 1 1 360px; min-width: 0;')
+        # ── Collapsible Configuration snapshot (collapsed by default for mobile) ──
+        with ui.expansion('Configuration', icon='tune', value=False).classes(
+            'w-full config-expansion'
+        ).props('dense header-class="sec-title"'):
+            config_grid = ui.element('div').classes('w-full p-2').style(
+                'display: grid; gap: 8px; font-size: 11px; '
+                'grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));'
+            )
 
     # ── Shared tick loop (same as dashboard, zero duplication) ──
     tick = create_tick(

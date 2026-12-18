@@ -674,7 +674,9 @@ class GenericWorker:
                     logger.log_event("trial_verdict", clock.getTime(), **verdict)
                     self._push({
                         "action": "trial_verdict",
+                        "session_num": current_session,
                         "trial_idx": t_idx + 1,
+                        "condition": trial.get("condition") or "—",
                         "side": trial.get("screen_side") or trial.get("direction") or trial.get("side", "—"),
                         **verdict,
                     }, force=True)

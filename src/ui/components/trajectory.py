@@ -16,7 +16,7 @@ def trajectory_canvas(state: Any) -> ui.element:
     correctly regardless of the CSS height.
     """
     container = ui.element('div').classes('w-full overflow-hidden').style(
-        'background: #000; border-radius: 6px; aspect-ratio: 1; min-height: 80px;'
+        'background: var(--canvas-bg); border-radius: 6px; aspect-ratio: 1; min-height: 80px;'
     )
     canvas_id = f'traj-{id(container)}'
 
@@ -44,7 +44,6 @@ def trajectory_canvas(state: Any) -> ui.element:
                bbox[2] if bbox else None, bbox[3] if bbox else None)
         if sig == _last_sig['sig']:
             return
-        _last_sig['sig'] = sig
         data = {
             'canvasId': canvas_id,
             'trail_points': pts,
@@ -55,6 +54,7 @@ def trajectory_canvas(state: Any) -> ui.element:
             'angle': angle,
         }
         await ui.run_javascript(f'window.cercusTraj && window.cercusTraj({json.dumps(data)})')
+        _last_sig['sig'] = sig
 
     container._traj_update = update
     return container

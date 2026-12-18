@@ -225,7 +225,7 @@ src/ui/
 ├── state.py            # AppState — reactive state, telemetry consumer
 ├── theme.py            # Dark mode + CSS variables
 ├── components/
-│   ├── common.py       # Shared helpers (fmt_val, color_pill, etc.)
+│   ├── common.py       # Shared helpers (fmt_val, update_worker_badge, etc.)
 │   ├── config_panel.py # Dynamic param form from paradigm schema
 │   ├── calibration.py  # Matrix display + load/apply
 │   ├── trajectory.py/js # Trajectory canvas (HTML5 Canvas)

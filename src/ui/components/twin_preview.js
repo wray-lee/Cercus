@@ -3,6 +3,16 @@
 // Ported from v1.0.0 index.html — uses sizeCanvas pattern.
 
 (function(){
+  const lastData = {};
+  const lastJson = {};
+  const lastSigs = {};
+  const ro = new ResizeObserver(entries => {
+    for (const e of entries) {
+      const d = lastData[e.target.id];
+      if (d) window.cercusTwin(d);
+    }
+  });
+
   function tkColor(c) {
     if (!c || c === 'None' || c === 'none') return 'transparent';
     const MAP = {white:'#fff',black:'#000',red:'#F87171',green:'#A3E635',blue:'#60A5FA',
@@ -36,14 +46,19 @@
     const cssH = Math.max(1, cssW * hModel / wModel);
     const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
     if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
-    return { dpr, sx: cssW / wModel, sy: cssH / hModel };
+    return { dpr, sx: cssW / wModel, sy: cssH / hModel, cssW };
   }
 
   window.cercusTwin = function(data) {
     const cv = document.getElementById(data.canvasId);
     if (!cv) return;
+    if (!cv._twinObserved) { ro.observe(cv); cv._twinObserved = true; }
+    lastData[data.canvasId] = data;
     const ctx = cv.getContext('2d');
-    const { dpr, sx, sy } = sizeCanvas(cv, 400, 150);
+    const { dpr, sx, sy, cssW } = sizeCanvas(cv, 400, 150);
+    const sig = cv.width + '|' + cv.height + '|' + cssW + '|' + dpr + '|' + (lastJson[data.canvasId] || (lastJson[data.canvasId] = JSON.stringify(data.twin || null)));
+    if (sig === lastSigs[data.canvasId]) return;
+    lastSigs[data.canvasId] = sig;
     ctx.setTransform(dpr * sx, 0, 0, dpr * sy, 0, 0);
     ctx.clearRect(0, 0, 400, 150);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 400, 150);

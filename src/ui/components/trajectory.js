@@ -16,6 +16,10 @@
 
   // v1.0.0 sizeCanvas: compute pixel buffer from cssW + model aspect ratio.
   // Does NOT trust clientHeight — derives it from clientWidth.
+  function themeVar(name, fallback) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  }
+
   function sizeCanvas(cv, wModel, hModel) {
     const dpr = window.devicePixelRatio || 1;
     const cssW = cv.clientWidth || wModel;
@@ -45,7 +49,9 @@
     if (sig === lastSigs[data.canvasId]) return;
     lastSigs[data.canvasId] = sig;
     ctx.setTransform(dpr * sx, 0, 0, dpr * sy, 0, 0);
-    ctx.fillStyle = '#000';
+    const strokeColor = themeVar('--traj-stroke', 'rgb(110, 219, 161)');
+    const arrowFill = themeVar('--text', 'white');
+    ctx.fillStyle = themeVar('--canvas-bg', 'black');
     ctx.fillRect(0, 0, 150, 150);
 
     const W = 150, H = 150;
@@ -56,7 +62,7 @@
     if (dec.length < 2) {
       // Draw arrow at center even with no trail
       if (angle !== 0 || pts.length > 0) {
-        _drawArrow(ctx, W/2, H/2, angle);
+        _drawArrow(ctx, W/2, H/2, angle, arrowFill, strokeColor);
       }
       return;
     }
@@ -73,7 +79,7 @@
 
     const flat = [];
     for (const [px, py] of dec) flat.push([cxC + (px - cx) * scale, cyC - (py - cy) * scale]);
-    ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = strokeColor; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(flat[0][0], flat[0][1]);
     for (let i = 1; i < flat.length; i++) ctx.lineTo(flat[i][0], flat[i][1]);
     ctx.stroke();
@@ -82,10 +88,10 @@
     const lastPt = pts[pts.length - 1];
     const lx = cxC + (lastPt[0] - cx) * scale;
     const ly = cyC - (lastPt[1] - cy) * scale;
-    _drawArrow(ctx, lx, ly, angle);
+    _drawArrow(ctx, lx, ly, angle, arrowFill, strokeColor);
   };
 
-  function _drawArrow(ctx, lx, ly, angle) {
+  function _drawArrow(ctx, lx, ly, angle, arrowFill, strokeColor) {
     const rad = (angle || 0) * Math.PI / 180;
     const dx = -Math.sin(rad), dy = Math.cos(rad);
     const rx2 = Math.cos(rad), ry2 = Math.sin(rad);
@@ -95,7 +101,7 @@
     const br = [lx - cdx * B + crx * Wd, ly - cdy * B + cry * Wd];
     const notch = [lx - cdx * N, ly - cdy * N];
     const bl = [lx - cdx * B - crx * Wd, ly - cdy * B - cry * Wd];
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 1;
+    ctx.fillStyle = arrowFill; ctx.strokeStyle = strokeColor; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(tip[0], tip[1]); ctx.lineTo(br[0], br[1]);
     ctx.lineTo(notch[0], notch[1]); ctx.lineTo(bl[0], bl[1]); ctx.closePath();
     ctx.fill(); ctx.stroke();

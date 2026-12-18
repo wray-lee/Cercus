@@ -5,7 +5,7 @@ from src.ui.controller import ExperimentController
 from src.ui.state import AppState
 from src.ui.components.titlebar import titlebar
 from src.ui.components.config_panel import config_panel
-from src.ui.components.calibration import calibration_panel
+from src.ui.components.calibration import calibration_drawer
 from src.ui.components.trajectory import trajectory_canvas
 from src.ui.components.twin_preview import twin_preview_canvas, update_twin
 from src.ui.components.verdict_table import verdict_table
@@ -19,26 +19,45 @@ def build_dashboard(state: AppState, controller: ExperimentController) -> None:
     apply_theme()
 
     # ── Frameless window layout: titlebar + body ──
-    with ui.column().classes('w-full h-screen gap-0 overflow-hidden'):
-        titlebar()
+    sidebar_state = {'collapsed': False, 'el': None, 'btn': None}
+
+    def _toggle_sidebar() -> None:
+        sidebar_state['collapsed'] = not sidebar_state['collapsed']
+        collapsed = sidebar_state['collapsed']
+        if sidebar_state['el'] is not None:
+            sidebar_state['el'].set_visibility(not collapsed)
+        if sidebar_state['btn'] is not None:
+            sidebar_state['btn'].props(
+                f'icon="{"menu" if collapsed else "menu_open"}" '
+                f'aria-expanded="{"false" if collapsed else "true"}"'
+            )
+
+    with ui.column().classes('w-full h-screen gap-0 overflow-hidden').style('height: 100dvh;'):
+        sidebar_state['btn'] = titlebar(on_toggle_sidebar=_toggle_sidebar)
 
         # ── Main body: two columns ──
-        with ui.row().classes('w-full flex-grow gap-0').style('min-height: 0; overflow: hidden;'):
+        with ui.row().classes('w-full flex-grow gap-0 flex-nowrap').style('min-height: 0; overflow: hidden;'):
 
-            # ── Left column: config + controls ──
+            # ── Left column: scrollable config + sticky START/STOP footer ──
             with ui.column().classes(
-                'h-full overflow-y-auto p-3 gap-2'
+                'h-full p-0 gap-0 overflow-hidden flex-nowrap'
             ).style(
-                'width: 340px; min-width: 260px; flex-shrink: 1; '
+                'width: 340px; min-width: 260px; flex-shrink: 1; min-height: 0; '
                 'border-right: 1px solid var(--border);'
-            ):
-                cfg_card, get_form_values = config_panel()
+            ) as sidebar:
+                sidebar_state['el'] = sidebar
+                with ui.column().classes('w-full flex-grow overflow-y-auto p-3 gap-2').style(
+                    'min-height: 0; scrollbar-gutter: stable; overscroll-behavior: contain;'
+                ):
+                    cfg_card, get_form_values, set_locked = config_panel()
 
-                ui.separator().classes('my-1').style('border-color: var(--border);')
-                with ui.row().classes('w-full gap-2'):
+                with ui.row().classes('w-full p-3 gap-2 flex-nowrap').style(
+                    'flex-shrink: 0; background: var(--surface); '
+                    'border-top: 1px solid var(--border);'
+                ):
                     start_btn = ui.button(
                         'START',
-                        on_click=lambda: _start(controller, get_form_values, state, start_btn, stop_btn, _btn_state),
+                        on_click=lambda: _start(controller, get_form_values, state, start_btn, stop_btn, _btn_state, set_locked),
                     ).classes('flex-grow font-bold').props('dense unelevated no-caps').style(
                         'background-color: var(--btn-start) !important; color: white !important;'
                     )
@@ -50,31 +69,34 @@ def build_dashboard(state: AppState, controller: ExperimentController) -> None:
                     )
                     stop_btn.disable()
 
-            # ── Sync button state with worker on page load/refresh ──
+            # ── Sync button & form lock state with worker on page load/refresh ──
             _btn_state = {'started': False}
             if controller.worker_alive:
                 _btn_state['started'] = True
                 start_btn.disable()
                 stop_btn.enable()
+                set_locked(True)
 
-            # ── Right column: live status + compact visualizations ──
-            with ui.column().classes('h-full overflow-y-auto p-3 gap-2').style(
-                'flex: 1 1 0%; min-width: 0;'
+            # ── Right column: live workspace (hot zone + verdict stage) ──
+            with ui.column().classes(
+                'h-full overflow-y-auto p-3 gap-2 flex-nowrap workspace-container'
+            ).style(
+                'flex: 1 1 0%; min-width: 0; min-height: 0; '
+                'scrollbar-gutter: stable; overscroll-behavior: contain;'
             ):
-                # ── Status strip ──
+                # ── Status strip + collapsible calibration drawer ──
                 strip = build_status_strip(show_subject=True)
+                calib = calibration_drawer(controller, strip['calib_slot'], show_status_line=True)
 
-                # ── Stimulus + Trajectory side by side ──
-                with ui.row().classes('w-full gap-2 items-stretch').style('min-width: 0;'):
-                    with ui.card().classes('min-w-0 flex flex-col').style('flex: 2 1 0%;'):
+                # ── Visuals + Hardware grid (Stimulus+Hardware | Trajectory on >=760px) ──
+                with ui.element('div').classes('workspace-grid'):
+                    with ui.card().classes('w-full flex flex-col workspace-stim telemetry-card'):
                         with ui.row().classes('items-center gap-1.5 mb-1'):
                             ui.icon('monitor').classes('text-[14px]').style('color: var(--text-muted);')
                             ui.label('Stimulus').classes('sec-title')
                         twin_container = twin_preview_canvas()
 
-                    with ui.card().classes('min-w-0 flex flex-col').style(
-                        'flex: 1 1 0%; min-width: 200px;'
-                    ):
+                    with ui.card().classes('w-full flex flex-col workspace-traj telemetry-card'):
                         with ui.row().classes('items-center gap-1.5 mb-1'):
                             ui.icon('route').classes('text-[14px]').style('color: var(--text-muted);')
                             ui.label('Trajectory').classes('sec-title')
@@ -90,14 +112,12 @@ def build_dashboard(state: AppState, controller: ExperimentController) -> None:
                                 'mono text-[10px] font-semibold'
                             ).style('color: var(--warn);')
 
-                # ── Hardware + Verdicts + Calibration ──
-                with ui.row().classes('w-full gap-2').style('flex-wrap: wrap; min-width: 0;'):
                     hw = hw_status_panel(state)
-                    hw.style('flex: 1 1 200px; min-width: 0;')
-                    verd = verdict_table(state)
-                    verd.style('flex: 1 1 200px; min-width: 0;')
-                    calib = calibration_panel(controller)
-                    calib.style('flex: 1 1 200px; min-width: 0;')
+                    hw.classes('workspace-hw telemetry-card')
+
+                # ── Full-width Verdicts stage ──
+                verd = verdict_table(state)
+                verd.classes('w-full telemetry-card')
 
     # ── Dynamic favicon ──
     _setup_favicon()
@@ -111,6 +131,7 @@ def build_dashboard(state: AppState, controller: ExperimentController) -> None:
             _btn_state['started'] = False
             start_btn.enable()
             stop_btn.disable()
+            set_locked(False)
 
     # ── Shared tick loop ──
     tick = create_tick(
@@ -169,7 +190,7 @@ def _update_favicon(is_running):
         pass
 
 
-def _start(controller, get_form_values, state, start_btn, stop_btn, btn_state):
+def _start(controller, get_form_values, state, start_btn, stop_btn, btn_state, set_locked):
     # Guard: don't reset state if worker is already running (e.g. page refresh)
     if controller.worker_alive:
         return
@@ -199,15 +220,19 @@ def _start(controller, get_form_values, state, start_btn, stop_btn, btn_state):
         controller.start_experiment(config)
     except Exception as exc:
         log.error('start_experiment failed: %s', exc, exc_info=True)
+        controller.terminal_status = None
+        controller.terminal_error = ""
         state.status_text = f'Start failed: {exc}'
         state.worker_status = 'worker_error'
         state.worker_error = str(exc)
         start_btn.enable()
         stop_btn.disable()
+        set_locked(False)
         return
     btn_state['started'] = True
     start_btn.disable()
     stop_btn.enable()
+    set_locked(True)
 
 
 def _stop(controller, state, stop_btn):

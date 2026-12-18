@@ -64,19 +64,71 @@ def test_apply_worker_died() -> None:
     assert s.worker_died is True
 
 
-def test_apply_session_change_clears_verdicts() -> None:
+def test_apply_session_change_retains_prior_sessions_in_run() -> None:
     s = AppState()
     s.apply({"telemetry": {"action": "telemetry", "phase": "ITI",
              "session_num": 1, "ui_metrics": {}},
-             "verdicts": [{"response": "escape"}],
+             "verdicts": [{"trial_idx": 1, "response": "escape", "condition": "V120"}],
              "terminal": None, "worker_died": False})
-    assert len(s.verdict_history) == 1
-    # Session changes
+    v_after_s1 = s.verdict_version
+    # Session changes: S1 verdicts stay archived, S2 bucket registers immediately
     s.apply({"telemetry": {"action": "telemetry", "phase": "ITI",
              "session_num": 2, "ui_metrics": {}},
              "verdicts": [], "terminal": None, "worker_died": False})
-    assert len(s.verdict_history) == 0
-    assert s.verdict_counts == {"escape": 0, "startle": 0, "no_response": 0}
+    assert s.active_session == 2
+    assert s.verdict_sessions == [1, 2]
+    assert s.verdict_version > v_after_s1
+    assert len(s.get_verdicts(1)) == 1
+    assert s.get_verdicts(1)[0]["condition"] == "V120"
+    assert s.get_verdicts(2) == []
+    assert s.get_verdict_counts(1) == {"escape": 1, "startle": 0, "no_response": 0}
+    assert s.get_verdict_counts(2) == {"escape": 0, "startle": 0, "no_response": 0}
+
+    s.apply({"telemetry": None, "terminal": None, "worker_died": False,
+             "verdicts": [{"session_num": 2, "trial_idx": 1, "response": "startle"}]})
+    assert len(s.get_verdicts(2)) == 1
+    assert s.get_verdicts(2)[0]["condition"] == "—"
+    assert len(s.get_verdicts("all")) == 2
+    assert s.get_verdict_counts("all") == {"escape": 1, "startle": 1, "no_response": 0}
+    # Backward-compatible Run-wide views
+    assert len(s.verdict_history) == 2
+    assert s.verdict_counts == {"escape": 1, "startle": 1, "no_response": 0}
+
+
+def test_pre_session_telemetry_does_not_create_session_zero() -> None:
+    s = AppState()
+    for raw_sess in (0, -1, "—", None, "bad", True):
+        s.apply({"telemetry": {"action": "telemetry", "phase": "Adaptation",
+                 "session_num": raw_sess, "ui_metrics": {}},
+                 "verdicts": [], "terminal": None, "worker_died": False})
+    assert s.active_session is None
+    assert s.verdict_sessions == []
+
+
+def test_verdict_without_session_num_uses_active_session_or_1() -> None:
+    s = AppState()
+    s.apply({"telemetry": None, "terminal": None, "worker_died": False,
+             "verdicts": [{"trial_idx": 1, "response": "no_response"}]})
+    assert s.verdict_sessions == [1]
+    assert s.get_verdicts(1)[0]["session_num"] == 1
+    assert s.get_verdicts(1)[0]["condition"] == "—"
+
+
+def test_reset_advances_run_id_and_monotonic_verdict_version() -> None:
+    s = AppState()
+    r0, v0 = s.run_id, s.verdict_version
+    s.apply({"telemetry": {"action": "telemetry", "phase": "ITI",
+             "session_num": 3, "ui_metrics": {}},
+             "verdicts": [{"session_num": 3, "trial_idx": 1, "response": "escape"}],
+             "terminal": None, "worker_died": False})
+    v1 = s.verdict_version
+    s.reset()
+    assert s.run_id == r0 + 1
+    assert s.verdict_version > v1 > v0
+    assert s.active_session is None
+    assert s.verdict_sessions == []
+    assert s.get_verdicts("all") == []
+    assert s.get_verdict_counts("all") == {"escape": 0, "startle": 0, "no_response": 0}
 
 
 def test_apply_trajectory_updates() -> None:

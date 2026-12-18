@@ -15,8 +15,7 @@ log = logging.getLogger(__name__)
 
 
 def config_panel(on_paradigm_change: Any = None) -> tuple:
-    """Build the config panel. Returns (container, get_form_values callable)."""
-    form_values: Dict[str, Any] = {}
+    """Build the config panel. Returns (container, get_form_values, set_locked)."""
     param_container = None
 
     with ui.card().classes('w-full') as card:
@@ -25,7 +24,7 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
 
         with ui.row().classes('w-full items-center gap-1'):
             subject_input = ui.input('Subject ID', value='').props('dense outlined').classes('flex-grow')
-            ui.button('New', on_click=lambda: _new_subject(subject_input)).props('dense size=sm').classes('text-[10px]')
+            new_subject_btn = ui.button('New', color=None, on_click=lambda: _new_subject(subject_input)).props('dense unelevated no-caps size=sm').classes('text-[10px] tone-muted')
 
         paradigm_names = list(PARADIGM_REGISTRY.keys())
         paradigm_select = ui.select(
@@ -53,7 +52,7 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
             )
             port_options = ['mock']
 
-        serial_input = ui.select(port_options, value='mock', label='Serial Port').props('dense outlined').classes('flex-grow')
+        serial_input = ui.select(port_options, value='mock', label='Serial Port').props('dense outlined').classes('w-full')
 
         with ui.element('div').classes('grid grid-cols-2 gap-1 w-full'):
             screen_id = ui.number('Screen ID', value=1, min=0, step=1).props('dense outlined')
@@ -69,13 +68,25 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
         param_container = ui.column().classes('w-full gap-1')
 
     # Store references
-    _refs = {
+    fixed_controls = [
+        subject_input, new_subject_btn, paradigm_select, pattern_select,
+        iti_input, isi_input, serial_input, screen_id, resolution_input,
+        view_dist, screen_w, debug_switch,
+    ]
+    _refs: Dict[str, Any] = {
         'subject': subject_input, 'paradigm': paradigm_select,
         'pattern': pattern_select, 'iti': iti_input, 'isi': isi_input,
         'serial': serial_input, 'screen_id': screen_id, 'resolution': resolution_input,
         'view_dist': view_dist, 'screen_w': screen_w, 'debug': debug_switch,
         'param_container': param_container, 'param_widgets': {},
+        'aux_widgets': [], 'locked': False,
     }
+
+    def _apply_lock(widget: Any, locked: bool) -> None:
+        if locked:
+            widget.disable()
+        else:
+            widget.enable()
 
     def _snapshot():
         """Capture current widget values so a rebuild can restore them."""
@@ -116,9 +127,10 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
         if p_type == 'filepath':
             with ui.row().classes('w-full items-center gap-1'):
                 w = ui.input(label, value=str(value)).props('dense outlined').classes('flex-grow')
-                ui.button(
+                browse_btn = ui.button(
                     icon='folder_open', on_click=lambda: _pick_file(w),
                 ).props('dense flat size=sm').tooltip('Browse')
+                _refs['aux_widgets'].append(browse_btn)
             return w
         if p_type != 'string':
             log.warning(
@@ -167,6 +179,7 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
 
         param_container.clear()
         _refs['param_widgets'] = {}
+        _refs['aux_widgets'] = []
         _refs['param_paradigm'] = p_name
         gate_params = set()
 
@@ -204,6 +217,12 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
                 dep_widget.on_value_change(
                     lambda e, n=p_name: (_snapshot(), rebuild_params(n, _defer=True))
                 )
+
+        if _refs['locked']:
+            for w in _refs['param_widgets'].values():
+                _apply_lock(w, True)
+            for aux in _refs['aux_widgets']:
+                _apply_lock(aux, True)
 
         if on_paradigm_change:
             on_paradigm_change(p_name)
@@ -247,7 +266,18 @@ def config_panel(on_paradigm_change: Any = None) -> tuple:
             'paradigm_params': paradigm_params,
         }
 
-    return card, get_form_values
+    def set_locked(locked: bool) -> None:
+        """Disable or re-enable all fixed and dynamic form controls."""
+        flag = bool(locked)
+        _refs['locked'] = flag
+        for ctrl in fixed_controls:
+            _apply_lock(ctrl, flag)
+        for w in _refs['param_widgets'].values():
+            _apply_lock(w, flag)
+        for aux in _refs['aux_widgets']:
+            _apply_lock(aux, flag)
+
+    return card, get_form_values, set_locked
 
 
 def _new_subject(input_widget):

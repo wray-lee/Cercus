@@ -12,49 +12,28 @@ def fmt_val(v: Any) -> str:
         return str(v)
 
 
-# Phase dot / pill background — Tailwind classes
-COLOR_MAP = {
-    'cyan': 'bg-[#6EDBA1]',    # accent mint
-    'lime': 'bg-[#8DB954]',    # ok olive
-    'green': 'bg-[#8DB954]',   # ok olive
-    'orange': 'bg-[#D4883A]',  # warn
-    'red': 'bg-[#C75449]',     # err
-    'gray': 'bg-[#2E2E2A]',    # border/muted
-    'white': 'bg-[#E8E6E1]',   # text
-    'yellow': 'bg-[#D4883A]',  # warn
-}
-
-# Phase dot / pill — raw hex values (for inline style= usage)
+# Phase dot / pill CSS token references (for inline style= usage)
 COLOR_HEX = {
-    'cyan': '#6EDBA1', 'lime': '#8DB954', 'green': '#8DB954',
-    'orange': '#D4883A', 'red': '#C75449', 'gray': '#807D75',
-    'white': '#E8E6E1', 'yellow': '#D4883A',
+    'cyan': 'var(--accent)', 'lime': 'var(--ok)', 'green': 'var(--ok)',
+    'orange': 'var(--warn)', 'red': 'var(--err)', 'gray': 'var(--text-muted)',
+    'white': 'var(--text)', 'yellow': 'var(--warn)',
 }
 
 # Worker badge states
 WORKER_COLORS = {
-    'running':      ('bg-[#8DB954]', 'RUNNING'),
-    'worker_done':  ('bg-[#6EDBA1]', 'DONE'),
-    'worker_abort': ('bg-[#C75449]', 'ABORTED'),
-    'worker_error': ('bg-[#C75449]', 'ERROR'),
-    'idle':         ('bg-[#2E2E2A]', 'IDLE'),
+    'running':      ('tone-ok', 'RUNNING'),
+    'worker_done':  ('tone-accent', 'DONE'),
+    'worker_abort': ('tone-err', 'ABORTED'),
+    'worker_error': ('tone-err', 'ERROR'),
+    'idle':         ('tone-muted', 'IDLE'),
 }
 
 
-def color_pill(pill: Any, color_name: str) -> None:
-    cls = COLOR_MAP.get(color_name, 'bg-[#2E2E2A]')
-    # Dark text on bright pills, light text on dark pills
-    text_cls = 'text-[#111110]' if color_name not in ('gray',) else 'text-[#807D75]'
-    pill.classes(replace=f'mono text-[10px] font-bold px-2 py-0.5 rounded-full {cls} {text_cls}')
-
-
 def update_worker_badge(badge: Any, status: str, error: str) -> None:
-    bg, label = WORKER_COLORS.get(status, WORKER_COLORS['idle'])
+    cls, label = WORKER_COLORS.get(status, WORKER_COLORS['idle'])
     text = label + (f' · {error}' if error else '')
     badge.text = text
-    # Dark text on bright badges, muted on idle
-    text_cls = 'text-[#111110]' if status not in ('idle',) else 'text-[#807D75]'
-    badge.classes(replace=f'mono text-[9px] font-bold px-2 py-0.5 rounded-full {bg} {text_cls}')
+    badge.classes(replace=f'mono text-[9px] font-bold px-2 py-0.5 rounded-full {cls}')
 
 
 # Terminal status → (display text, CSS color var)

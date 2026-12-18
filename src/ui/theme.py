@@ -26,7 +26,13 @@ _THEME_CSS = '''
         --accent:          #6EDBA1;
         --ok:              #8DB954;
         --warn:            #D4883A;
-        --err:             #C75449;
+        --err:             #D96B5F;
+        /* Verdict & canvas semantic tokens (Warm Instrument dark-room contrast) */
+        --verdict-escape:  #D96B5F;
+        --verdict-startle: #DF9548;
+        --verdict-none:    #858179;
+        --traj-stroke:     #6EDBA1;
+        --canvas-bg:       #000000;
         /* Primary action buttons — saturated for unambiguous START/STOP
            contrast (v1.0.0 parity). Must be applied with !important to
            override Quasar's .bg-primary. */
@@ -138,6 +144,25 @@ _THEME_CSS = '''
         letter-spacing: 0.04em;
         color: var(--text-muted) !important;
     }
+    .verdict-scroll {
+        max-block-size: clamp(260px, 36dvh, 460px);
+        overflow: auto;
+        scrollbar-gutter: stable;
+        overscroll-behavior: contain;
+    }
+    .verdict-scroll .q-table__middle {
+        overflow: visible;
+    }
+    .verdict-scroll thead tr th,
+    .verdict-scroll tbody tr td {
+        padding-inline: 6px;
+    }
+    .verdict-scroll thead tr th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 1;
+        background: var(--surface);
+    }
 
     /* ── Drag region ── */
     .drag-handle { cursor: move; user-select: none; }
@@ -195,6 +220,20 @@ _THEME_CSS = '''
         100% { background-color: transparent; }
     }
 
+    /* ── Semantic tone classes (badges/pills; avoids hardcoded hex in Python) ── */
+    .tone-accent { background: var(--accent) !important; color: var(--bg) !important; }
+    .tone-ok     { background: var(--ok) !important; color: var(--bg) !important; }
+    .tone-warn   { background: var(--warn) !important; color: var(--bg) !important; }
+    .tone-err    { background: var(--err) !important; color: var(--bg) !important; }
+    .tone-text   { background: var(--text) !important; color: var(--bg) !important; }
+    .tone-muted  { background: var(--border) !important; color: var(--text) !important; }
+
+    /* ── Keyboard focus visibility ── */
+    :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
     /* ── Phase glow animation (v1.0.0 GlowPhase equivalent) ── */
     .phase-glow {
         animation: phase-glow-anim 1.6s ease-in-out infinite;
@@ -202,6 +241,68 @@ _THEME_CSS = '''
     @keyframes phase-glow-anim {
         0%, 100% { text-shadow: 0 0 6px currentColor; }
         50%      { text-shadow: 0 0 14px currentColor; }
+    }
+
+    /* ── Responsive workspace grid (Dashboard right column & Monitor main area) ── */
+    .workspace-container {
+        container: workspace / inline-size;
+    }
+    .workspace-grid {
+        display: grid;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "stim"
+            "traj"
+            "hw";
+        align-items: start;
+    }
+    .workspace-stim { grid-area: stim; min-width: 0; }
+    .workspace-traj { grid-area: traj; min-width: 0; }
+    .workspace-hw   { grid-area: hw; min-width: 0; }
+    @container workspace (inline-size >= 760px) {
+        .workspace-grid {
+            grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr);
+            grid-template-rows: auto 1fr;
+            grid-template-areas:
+                "stim traj"
+                "hw   traj";
+            align-items: stretch;
+        }
+        .workspace-traj {
+            justify-self: center;
+            max-inline-size: min(100%, clamp(240px, 44dvh, 440px));
+        }
+    }
+    @container workspace (inline-size < 760px) {
+        .workspace-traj {
+            justify-self: center;
+            max-inline-size: clamp(160px, 24dvh, 240px);
+        }
+    }
+    .telemetry-card {
+        contain: layout style;
+    }
+    .config-expansion {
+        background: var(--surface) !important;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+    }
+    .config-expansion .q-expansion-item__container .q-item {
+        min-height: 36px;
+        padding: 4px 12px;
+    }
+
+    /* ── Reduced motion: keep final states visible without persistent animation ── */
+    @media (prefers-reduced-motion: reduce) {
+        .status-dot.active,
+        .phase-glow,
+        .flash-row {
+            animation: none;
+        }
     }
 '''
 

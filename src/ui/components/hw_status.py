@@ -22,7 +22,7 @@ def hw_status_panel(state: Any) -> ui.element:
         # Prominent odometer row for DX, DY, DZ (v1.0.0 style)
         # Built once — refresh() updates text, not DOM structure.
         odo_labels = {}
-        with ui.element('div').classes('grid grid-cols-3 gap-1 mb-1'):
+        with ui.element('div').classes('grid grid-cols-3 gap-1 mb-1 w-full'):
             for key in _ODO_KEYS:
                 color = _ODO_COLORS.get(key, 'var(--text)')
                 with ui.element('div').classes('cell p-1.5 text-center'):
@@ -35,7 +35,7 @@ def hw_status_panel(state: Any) -> ui.element:
                     odo_labels[key] = lbl
 
         # Generic metrics grid for everything else
-        grid = ui.element('div').classes('grid grid-cols-3 gap-1')
+        grid = ui.element('div').classes('grid grid-cols-3 gap-1 w-full')
 
     # Track previous values for change detection
     _prev = {}
@@ -98,6 +98,7 @@ def hw_status_panel(state: Any) -> ui.element:
                         lbl.text = v_str
 
     card._hw_refresh = refresh
+    refresh()
     return card
 
 
