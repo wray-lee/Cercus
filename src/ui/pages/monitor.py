@@ -79,7 +79,9 @@ def build_monitor(state: AppState, controller: ExperimentController) -> None:
         try:
             if hasattr(traj_container, '_traj_update'):
                 await traj_container._traj_update()
-            await update_twin(twin_container, state.ui_twin)
+            await update_twin(twin_container, state.ui_twin,
+                              (state.hardware_metrics or {}).get('stim_state')
+                              if state.worker_status == 'running' else 0)
         except Exception:
             pass
 

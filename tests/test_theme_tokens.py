@@ -9,7 +9,10 @@ components must apply them with !important — without it Quasar's
 """
 import asyncio
 import inspect
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -212,6 +215,66 @@ def test_twin_preview_retries_failed_js_push() -> None:
         assert mock_js.call_count == 2
         asyncio.run(twin_preview.update_twin(container, {'side': 'left'}))
         assert mock_js.call_count == 2
+
+
+def test_twin_preview_wind_flag_holds_short_pulses() -> None:
+    """stim_state=1 shows the WIND flag; it stays up >= hold window so a 100 ms pulse is visible."""
+    toggles = []
+    container = SimpleNamespace(
+        _twin_canvas_id='twin-test-3',
+        classes=lambda add=None, remove=None: toggles.append(add or f'-{remove}'),
+    )
+    with patch.object(twin_preview.ui, 'run_javascript', AsyncMock()), \
+         patch.object(twin_preview.time, 'monotonic') as clock:
+        clock.return_value = 10.0
+        asyncio.run(twin_preview.update_twin(container, None, stim_state=0))
+        assert toggles == []
+        asyncio.run(twin_preview.update_twin(container, None, stim_state=1))
+        assert toggles == ['wind-on']
+        clock.return_value = 10.1  # valve already closed, still inside hold window
+        asyncio.run(twin_preview.update_twin(container, None, stim_state=0))
+        assert toggles == ['wind-on']
+        clock.return_value = 10.0 + twin_preview.WIND_HOLD_S + 0.01
+        asyncio.run(twin_preview.update_twin(container, None, stim_state=0))
+        assert toggles == ['wind-on', '-wind-on']
+
+
+def test_twin_preview_js_redraws_on_payload_change() -> None:
+    """Changing radius_ratio/side must actually redraw the canvas, not hit a stale cache."""
+    node = shutil.which('node')
+    if not node:
+        return  # JS runtime not installed; covered by Playwright verification
+    js_path = Path(__file__).resolve().parent.parent / 'src/ui/components/twin_preview.js'
+    harness = r'''
+const fs = require('fs'), vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+let draws = 0;
+const ctx = {
+  setTransform(){}, clearRect(){ draws++; }, fillRect(){},
+  beginPath(){}, ellipse(){}, stroke(){}, moveTo(){}, lineTo(){}, setLineDash(){}, fill(){},
+};
+const cv = { id: 'twin-1', clientWidth: 400, width: 0, height: 0, getContext: () => ctx };
+const sandbox = {
+  window: { devicePixelRatio: 1 },
+  document: { getElementById: id => (id === 'twin-1' ? cv : null) },
+  ResizeObserver: class { observe(){} },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+const c = sandbox.window.cercusTwin;
+c({ canvasId: 'twin-1', twin: { side: 'left', radius_ratio: 0.2 } });
+const afterFirst = draws;
+c({ canvasId: 'twin-1', twin: { side: 'left', radius_ratio: 0.9 } });
+const afterChanged = draws;
+c({ canvasId: 'twin-1', twin: { side: 'left', radius_ratio: 0.9 } });
+const afterSame = draws;
+console.log(JSON.stringify({ afterFirst, afterChanged, afterSame }));
+'''
+    out = subprocess.run(
+        [node, '-e', harness, str(js_path)], capture_output=True, text=True, check=True
+    )
+    res = json.loads(out.stdout)
+    assert res == {'afterFirst': 1, 'afterChanged': 2, 'afterSame': 2}
 
 
 def _walk(el):

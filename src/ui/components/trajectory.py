@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Any
 from nicegui import ui
 
-_JS_TEXT = (Path(__file__).parent / 'trajectory.js').read_text(encoding='utf-8')
+# ponytail: read per page build, so a JS edit goes live on browser F5 without restarting
+# the server (and the running worker). Cost: one small file read per page load.
+_JS_PATH = Path(__file__).parent / 'trajectory.js'
 
 
 def trajectory_canvas(state: Any) -> ui.element:
@@ -21,7 +23,7 @@ def trajectory_canvas(state: Any) -> ui.element:
     canvas_id = f'traj-{id(container)}'
 
     # Inject JS once per page render
-    ui.add_body_html(f'<script>{_JS_TEXT}</script>')
+    ui.add_body_html(f"<script>{_JS_PATH.read_text(encoding='utf-8')}</script>")
 
     with container:
         ui.html(

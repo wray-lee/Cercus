@@ -4,7 +4,6 @@
 
 (function(){
   const lastData = {};
-  const lastJson = {};
   const lastSigs = {};
   const ro = new ResizeObserver(entries => {
     for (const e of entries) {
@@ -56,7 +55,7 @@
     lastData[data.canvasId] = data;
     const ctx = cv.getContext('2d');
     const { dpr, sx, sy, cssW } = sizeCanvas(cv, 400, 150);
-    const sig = cv.width + '|' + cv.height + '|' + cssW + '|' + dpr + '|' + (lastJson[data.canvasId] || (lastJson[data.canvasId] = JSON.stringify(data.twin || null)));
+    const sig = cv.width + '|' + cv.height + '|' + cssW + '|' + dpr + '|' + JSON.stringify(data.twin || null);
     if (sig === lastSigs[data.canvasId]) return;
     lastSigs[data.canvasId] = sig;
     ctx.setTransform(dpr * sx, 0, 0, dpr * sy, 0, 0);

@@ -296,6 +296,21 @@ _THEME_CSS = '''
         padding: 4px 12px;
     }
 
+    /* WIND flag over Stimulus Preview: shown while the valve is open (stim_state=1).
+       Ring + text, so it does not rely on color alone. */
+    .twin-wrap { position: relative; }
+    .wind-flag {
+        position: absolute; inset: 0; pointer-events: none;
+        border: 2px solid var(--warn); border-radius: 6px;
+        opacity: 0; transition: opacity 0.3s ease-out;
+    }
+    .wind-flag span {
+        position: absolute; top: 6px; left: 8px;
+        font: 700 11px/1 'IBM Plex Mono', monospace; letter-spacing: 0.12em;
+        color: var(--warn);
+    }
+    .twin-wrap.wind-on .wind-flag { opacity: 1; transition: none; }
+
     /* ── Reduced motion: keep final states visible without persistent animation ── */
     @media (prefers-reduced-motion: reduce) {
         .status-dot.active,
@@ -303,6 +318,7 @@ _THEME_CSS = '''
         .flash-row {
             animation: none;
         }
+        .wind-flag { transition: none; }
     }
 '''
 
